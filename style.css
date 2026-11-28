@@ -642,6 +642,5 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 @keyframes pick-fill{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 @media(prefers-reduced-motion:reduce){.hero-picker button.is-filling .pick-ring circle{animation:none;stroke-dashoffset:0}}
 .ep-num small{display:block;margin-top:.3rem;font-size:.95rem;font-weight:700;letter-spacing:0;color:var(--muted)}
-/* Preview card fades out at its edges into the backdrop instead of a hard frame. */
-.hero-poster,.hero-poster:hover{border-radius:0;-webkit-mask:linear-gradient(90deg,#0000,#000 6%,#000 94%,#0000),linear-gradient(#0000,#000 6%,#000 94%,#0000);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,#0000,#000 6%,#000 94%,#0000),linear-gradient(#0000,#000 6%,#000 94%,#0000);mask-composite:intersect}
-.hero-ep{left:8%;right:8%;bottom:8%}
+/* Preview card frame in the series' own colour (same hue as its tiles), with a soft glow. */
+.hero-poster,.hero-poster:hover{box-shadow:0 0 0 2px hsl(var(--h) 65% 58%),0 0 42px hsl(var(--h) 70% 50% / .32),0 30px 70px #000a}
