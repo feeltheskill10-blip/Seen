@@ -642,5 +642,5 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 @keyframes pick-fill{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 @media(prefers-reduced-motion:reduce){.hero-picker button.is-filling .pick-ring circle{animation:none;stroke-dashoffset:0}}
 .ep-num small{display:block;margin-top:.3rem;font-size:.95rem;font-weight:700;letter-spacing:0;color:var(--muted)}
-/* Preview card frame in the series' own colour (same hue as its tiles), with a soft glow. */
-.hero-poster,.hero-poster:hover{box-shadow:0 0 0 2px hsl(var(--h) 65% 58%),0 0 42px hsl(var(--h) 70% 50% / .32),0 30px 70px #000a}
+/* Glass frame: thin translucent border that catches light top-left, fits every series. */
+.hero-poster,.hero-poster:hover{border:1.5px solid transparent;background:linear-gradient(#0b0b0e,#0b0b0e) padding-box,linear-gradient(135deg,#ffffffc0,#ffffff24 30%,#ffffff0d 60%,#ffffff47) border-box;box-shadow:0 0 0 1px #0006,0 30px 70px #000a}
