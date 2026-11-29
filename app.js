@@ -304,7 +304,7 @@ function junkThumb(img){
 function checkThumb(img){if(img.complete&&img.naturalWidth&&junkThumb(img))img.hidden=true}
 document.addEventListener('load',e=>{if(['post-thumbnail','hero-image','hero-bg'].some(c=>e.target.classList?.contains(c)))checkThumb(e.target)},true);
 // Post id -> series name, so tiles outside the series page can show the poster art too.
-let seriesByPost=new Map(),seriesKeyByPost=new Map();
+let seriesByPost=new Map(),seriesOfPost=new Map();
 // Series name for a tile's poster art: a known series, or whatever show the title names. The poster sits behind the
 // thumbnail, so it only shows when Pawchive has no image or its image URL doesn't load (common for fresh imports).
 const artWanted=new Set();let artTimer=0;
@@ -367,16 +367,27 @@ function seriesDetail(s){
 
 function filtered(){const q=$('#search').value.trim().toLocaleLowerCase(),creator=$('#creatorFilter').value;let a=data().filter(p=>(view==='saved'?p.saved:p.seen)&&(!q||`${p.title} ${p.creator}`.toLocaleLowerCase().includes(q))&&(!creator||keyOf(p)===creator)&&(!activeCreator||keyOf(p)===activeCreator)&&(view!=='saved'||status==='all'||p.seen===(status==='seen')));const sort=$('#sort').value;if(sort==='title')return a.sort((x,y)=>x.title.localeCompare(y.title,'de'));const field=view==='history'?'seenAt':'updatedAt';return a.sort((x,y)=>((Date.parse(y[field])||0)-(Date.parse(x[field])||0))*(sort==='old'?-1:1))}
 
-function tile(p,history=false,badge='',badgeClass=''){
+// "8×1 – 8×6" (or "Folge 3–8") across all episodes of a bundle of posts.
+function epRange(eps,noSeason){
+ const o=[...eps].sort((a,b)=>a.s-b.s||a.e-b.e),a=o[0],b=o[o.length-1];
+ if(!a)return '';if(a.s===b.s&&a.e===b.e)return epLabel(a,noSeason);
+ return noSeason?`Folge ${a.e}–${b.e}`:`${epLabel(a)} – ${epLabel(b)}`;
+}
+// Posts of a known series show "Series" + episode code (+ real episode title) instead of the raw post title;
+// `group` (several posts of one series in a row) shows the whole range on one stacked tile.
+function tile(p,history=false,badge='',badgeClass='',group=null){
  const label=p.saved?'Aus Merkliste entfernen':'Für später merken';
+ const s=seriesOfPost.get(p.id),bundle=group&&group.length>1;
+ const code=!s?'':bundle?epRange(group.flatMap(x=>parseEpisodes(x.title)?.eps||[]),s.noSeason):postEpisodes(p,s.noSeason);
+ const sub=s&&!bundle?episodeTitle(p,s.name,''):'';
  const open=p.url?`<a class="tile-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.title)} auf Pawchive öffnen"></a>`:'';
  const fresh=p.isFeed&&(Date.parse(p.published)||0)>Date.now()-14*864e5;
- return `<article class="tile ${p.seen?'is-seen':'is-open'} ${p.saved?'is-saved':''} ${fresh?'is-new':''}">
+ return `<article class="tile ${p.seen?'is-seen':'is-open'} ${p.saved?'is-saved':''} ${fresh?'is-new':''}${bundle?' is-stack':''}">
 <div class="tile-media" style="--h:${hue(p)}"><span class="tile-initial">${esc(initials(p))}</span>${episodeArt(artName(p))}${image(p)}${open}
 ${badge?`<span class="tile-ep ${badgeClass}">${esc(badge)}</span>`:''}${fresh&&!p.seen?`<span class="tile-status">${icon('spark')}Neu</span>`:''}
 <button class="tile-save" data-action="saved" data-id="${esc(p.id)}" title="${label}" aria-label="${label}: ${esc(p.title)}" aria-pressed="${p.saved}">${icon('bookmark')}</button>
 ${p.url?`<span class="tile-play" aria-hidden="true">${icon('play')}</span>`:''}</div>
-<div class="tile-info"><div class="tile-creator">${avatar(p)}<a href="${creatorLink(p)}">${esc(p.creator)}</a></div><h3>${seriesKeyByPost.has(p.id)?`<a class="tile-title" href="#serie/${encodeURIComponent(seriesKeyByPost.get(p.id))}" title="Zur Serie">${esc(p.title)}</a>`:esc(p.title)}</h3>
+<div class="tile-info"><div class="tile-creator">${avatar(p)}<a href="${creatorLink(p)}">${esc(p.creator)}</a></div><h3>${s?`<a class="tile-title" href="#serie/${encodeURIComponent(s.key)}" title="${esc(p.title)}">${esc(s.name)}</a>`:esc(p.title)}</h3>${code?`<div class="tile-code"><b>${esc(code)}</b>${sub?`<span>${esc(sub)}</span>`:''}</div>`:''}
 <div class="tile-meta">${history?`<span class="time">${icon('clock')}${historyTime(p.seenAt)}</span>`:`<span>${p.seen?'Gesehen '+date(p.seenAt):p.isFeed?'Erschienen '+date(p.published):'Gemerkt '+date(p.updatedAt)}</span>`}</div>
 <div class="tile-actions"><button class="${p.seen?'on':''}" data-action="seen" data-id="${esc(p.id)}" aria-label="${p.seen?'Als ungesehen markieren':'Als gesehen markieren'}: ${esc(p.title)}">${icon(p.seen?'check':'eye')}${p.seen?'Gesehen':'Gesehen markieren'}</button>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.title)} öffnen">Öffnen${icon('arrow')}</a>`:'<span class="demo-note">Demo</span>'}</div></div></article>`}
 
@@ -439,10 +450,16 @@ function renderHero(a,series=[]){
 function row(eyebrow,title,link,items,cls='',extra=''){return `<section class="row ${cls}"><div class="row-head"><div><span class="eyebrow">${eyebrow}</span><h2>${title}</h2></div><div class="row-nav">${extra}${link?`<a href="${link}">Alle ansehen<span aria-hidden="true">↗</span></a>`:''}<button class="row-btn" data-scroll="-1" aria-label="${title}: zurückblättern">${icon('left')}</button><button class="row-btn" data-scroll="1" aria-label="${title}: weiterblättern">${icon('right')}</button></div></div><div class="row-track" tabindex="-1">${items}</div></section>`}
 function renderRows(a,series){
  // Order: recently watched, continue series, watch list (only when it has entries), creators.
- const seen=a.filter(p=>p.seen),open=newest(a.filter(p=>p.saved&&!p.seen)).slice(0,14),recent=newest(seen,'seenAt').slice(series.some(s=>s.next.p&&s.last.p&&!seriesComplete(s))?0:1).slice(0,14),groups=[...groupCreators(seen)].sort((x,y)=>y[1].length-x[1].length).slice(0,14);
+ const seen=a.filter(p=>p.seen),open=newest(a.filter(p=>p.saved&&!p.seen)).slice(0,14),recent=[],groups=[...groupCreators(seen)].sort((x,y)=>y[1].length-x[1].length).slice(0,14);
  if(!a.length){$('#rows').innerHTML='';return}
  let html='';
- if(recent.length)html+=row('Dein Rückblick','Zuletzt gesehen','#library',recent.map(p=>tile(p)).join(''));
+ // Posts of the same series watched one after another become one stacked tile ("6 Folgen · 8×1 – 8×6").
+ for(const p of newest(seen,'seenAt').slice(series.some(s=>s.next.p&&s.last.p&&!seriesComplete(s))?0:1)){
+  const k=seriesOfPost.get(p.id)?.key,g=recent[recent.length-1];
+  if(k&&g&&g.k===k)g.posts.push(p);else{if(recent.length>=14)break;recent.push({k,posts:[p]})}
+ }
+ const epCount=g=>new Set(g.posts.flatMap(x=>(parseEpisodes(x.title)?.eps||[]).map(e=>e.s+'x'+e.e))).size||g.posts.length;
+ if(recent.length)html+=row('Dein Rückblick','Zuletzt gesehen','#library',recent.map(g=>g.posts.length>1?tile(g.posts[0],false,`${epCount(g)} Folgen`,'',g.posts):tile(g.posts[0])).join(''));
  if(series.length)html+=row('Deine Serien','Weiterschauen','#series',series.slice(0,14).map(seriesCard).join(''),'row-series');
  if(open.length)html+=row('Merkliste','Für einen freien Moment','#saved',open.map(p=>tile(p)).join(''));
  if(groups.length)html+=row('Deine Creator','Immer wieder gern gesehen','#creators',groups.map(([k,g])=>creatorTile(k,g)).join(''),'row-creators');
@@ -476,7 +493,7 @@ const config={series:['Deine Serien','Serien','Automatisch aus den Post-Titeln e
 function render(){
  clearTimeout(renderTimer);
  const a=data(),home=view==='all'&&!activeCreator&&!activeSeries,series=buildSeries(a);
- seriesByPost=new Map();seriesKeyByPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.name);seriesKeyByPost.set(ep.p.id,s.key)}
+ seriesByPost=new Map();seriesOfPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.name);seriesOfPost.set(ep.p.id,s)}
  requestSeriesSearch(series);requestPosters(series);
  // IMDb links on the series page, and the "finished" state for every series card.
  for(const s of series)requestImdb(s.name);

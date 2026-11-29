@@ -645,3 +645,9 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 /* Glass frame: thin translucent border that catches light top-left, fits every series. */
 .hero-poster,.hero-poster:hover{border:1.5px solid transparent;background:linear-gradient(#0b0b0e,#0b0b0e) padding-box,linear-gradient(135deg,#ffffffc0,#ffffff24 30%,#ffffff0d 60%,#ffffff47) border-box;box-shadow:0 0 0 1px #0006,0 30px 70px #000a}
 .tile h3 .tile-title{color:inherit;text-decoration:none;position:relative;z-index:2}.tile h3 .tile-title{transition:color .15s}.tile h3 .tile-title:is(:hover,:focus-visible){color:var(--seen)}
+/* Series tiles: episode code (+ real episode title) under the series name. */
+.tile-code{display:flex;align-items:baseline;gap:.45rem;min-width:0;font-size:.82rem;color:var(--muted)}
+.tile-code b{flex:none;color:var(--seen);font-weight:700;font-variant-numeric:tabular-nums}
+.tile-code span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Several episodes of one series in a row: the tile looks like a small stack of cards. */
+.tile.is-stack .tile-media{box-shadow:0 -6px 0 -3px #34343c,0 -12px 0 -6px #222228}
