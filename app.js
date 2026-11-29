@@ -304,7 +304,7 @@ function junkThumb(img){
 function checkThumb(img){if(img.complete&&img.naturalWidth&&junkThumb(img))img.hidden=true}
 document.addEventListener('load',e=>{if(['post-thumbnail','hero-image','hero-bg'].some(c=>e.target.classList?.contains(c)))checkThumb(e.target)},true);
 // Post id -> series name, so tiles outside the series page can show the poster art too.
-let seriesByPost=new Map();
+let seriesByPost=new Map(),seriesKeyByPost=new Map();
 // Series name for a tile's poster art: a known series, or whatever show the title names. The poster sits behind the
 // thumbnail, so it only shows when Pawchive has no image or its image URL doesn't load (common for fresh imports).
 const artWanted=new Set();let artTimer=0;
@@ -376,7 +376,7 @@ function tile(p,history=false,badge='',badgeClass=''){
 ${badge?`<span class="tile-ep ${badgeClass}">${esc(badge)}</span>`:''}${fresh&&!p.seen?`<span class="tile-status">${icon('spark')}Neu</span>`:''}
 <button class="tile-save" data-action="saved" data-id="${esc(p.id)}" title="${label}" aria-label="${label}: ${esc(p.title)}" aria-pressed="${p.saved}">${icon('bookmark')}</button>
 ${p.url?`<span class="tile-play" aria-hidden="true">${icon('play')}</span>`:''}</div>
-<div class="tile-info"><div class="tile-creator">${avatar(p)}<a href="${creatorLink(p)}">${esc(p.creator)}</a></div><h3>${esc(p.title)}</h3>
+<div class="tile-info"><div class="tile-creator">${avatar(p)}<a href="${creatorLink(p)}">${esc(p.creator)}</a></div><h3>${seriesKeyByPost.has(p.id)?`<a class="tile-title" href="#serie/${encodeURIComponent(seriesKeyByPost.get(p.id))}" title="Zur Serie">${esc(p.title)}</a>`:esc(p.title)}</h3>
 <div class="tile-meta">${history?`<span class="time">${icon('clock')}${historyTime(p.seenAt)}</span>`:`<span>${p.seen?'Gesehen '+date(p.seenAt):p.isFeed?'Erschienen '+date(p.published):'Gemerkt '+date(p.updatedAt)}</span>`}</div>
 <div class="tile-actions"><button class="${p.seen?'on':''}" data-action="seen" data-id="${esc(p.id)}" aria-label="${p.seen?'Als ungesehen markieren':'Als gesehen markieren'}: ${esc(p.title)}">${icon(p.seen?'check':'eye')}${p.seen?'Gesehen':'Gesehen markieren'}</button>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.title)} öffnen">Öffnen${icon('arrow')}</a>`:'<span class="demo-note">Demo</span>'}</div></div></article>`}
 
@@ -476,7 +476,7 @@ const config={series:['Deine Serien','Serien','Automatisch aus den Post-Titeln e
 function render(){
  clearTimeout(renderTimer);
  const a=data(),home=view==='all'&&!activeCreator&&!activeSeries,series=buildSeries(a);
- seriesByPost=new Map();for(const s of series)for(const ep of s.eps.values())seriesByPost.set(ep.p.id,s.name);
+ seriesByPost=new Map();seriesKeyByPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.name);seriesKeyByPost.set(ep.p.id,s.key)}
  requestSeriesSearch(series);requestPosters(series);
  // IMDb links on the series page, and the "finished" state for every series card.
  for(const s of series)requestImdb(s.name);
