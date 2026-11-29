@@ -649,5 +649,3 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 .tile-code{display:flex;align-items:baseline;gap:.45rem;min-width:0;font-size:.82rem;color:var(--muted)}
 .tile-code b{flex:none;color:var(--seen);font-weight:700;font-variant-numeric:tabular-nums}
 .tile-code span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* Several episodes of one series in a row: the tile looks like a small stack of cards. */
-.tile.is-stack .tile-media{box-shadow:0 -6px 0 -3px #34343c,0 -12px 0 -6px #222228}
