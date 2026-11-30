@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.4
+// @version      2.19.5
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -600,7 +600,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.4');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.5');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -612,7 +612,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.4'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.5'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -767,20 +767,19 @@ const UI_KEY='paw-ui-v1';
 const readUi=()=>{const v=GM_getValue(UI_KEY,{});return {filter:['all','unseen','seen'].includes(v?.filter)?v.filter:'all',dim:v?.dim===true}};
 const barCss=`:host{all:initial;display:block;box-sizing:border-box;width:min(1100px,calc(100% - 24px));margin:14px auto 12px;font:14px/1.4 Inter,"Segoe UI",system-ui,sans-serif;color:#f4f4f6;color-scheme:dark}
 *{box-sizing:border-box}
-.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:12px 16px;background:#16161a;border:1px solid #ffffff1f;border-radius:14px;box-shadow:0 10px 30px #0006}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:6px 2px 12px;border-bottom:1px solid #ffffff14}
 .brand{font-weight:800;font-size:15px;letter-spacing:-.03em}.brand b{color:var(--seen)}
-.progress{display:grid;gap:6px;flex:1 1 220px;min-width:0}
-.progress-text{font-size:13px;color:#a3a3ad;font-variant-numeric:tabular-nums}.progress-text strong{color:#f4f4f6;font-size:15px}
-.track{height:6px;border-radius:99px;background:#ffffff14;overflow:hidden}.fill{height:100%;border-radius:inherit;background:var(--seen);transition:width .4s}
-.seg{display:flex;padding:3px;border-radius:10px;background:#0f0f12;border:1px solid #ffffff14}
-.seg button{all:unset;cursor:pointer;padding:6px 12px;border-radius:7px;font-size:13px;font-weight:600;color:#a3a3ad;white-space:nowrap}
-.seg button:hover{color:#f4f4f6}.seg button[aria-pressed=true]{background:#28282f;color:#f4f4f6}
-.seg small{color:#71717b;margin-left:5px;font-weight:600;font-variant-numeric:tabular-nums}
-.toggle{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#a3a3ad;white-space:nowrap}.toggle:hover{color:#f4f4f6}
-.switch{width:32px;height:18px;border-radius:99px;background:#ffffff26;position:relative;transition:background .2s;flex:none}
-.switch:after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .2s}
-.toggle[aria-pressed=true] .switch{background:var(--seen)}.toggle[aria-pressed=true] .switch:after{transform:translateX(14px)}
-.icon-btn{all:unset;cursor:pointer;width:32px;height:32px;display:grid;place-items:center;border-radius:9px;border:1px solid #ffffff1f;font-size:16px;color:#f4f4f6}.icon-btn:hover{background:#ffffff12}
+.progress{display:flex;align-items:center;gap:10px;min-width:0;font-size:13px;color:#a3a3ad;font-variant-numeric:tabular-nums;white-space:nowrap}.progress strong{color:#f4f4f6}
+.track{width:90px;height:3px;border-radius:99px;background:#ffffff14;overflow:hidden;flex:none}.fill{height:100%;border-radius:inherit;background:var(--seen);transition:width .4s}
+.spacer{flex:1}
+.seg{display:flex;gap:2px}
+.seg button{all:unset;cursor:pointer;padding:5px 11px;border-radius:7px;font-size:13px;font-weight:600;color:#a3a3ad;white-space:nowrap}
+.seg button:hover{color:#f4f4f6}.seg button[aria-pressed=true]{background:#ffffff14;color:#f4f4f6}
+.icon-btn{all:unset;cursor:pointer;width:30px;height:30px;display:grid;place-items:center;border-radius:8px;font-size:16px;color:#a3a3ad;list-style:none}.icon-btn:hover{background:#ffffff12;color:#f4f4f6}
+.icon-btn[aria-pressed=true]{color:var(--seen)}.icon-btn svg{width:18px;height:18px;display:block}
+.more{position:relative}.more summary::-webkit-details-marker{display:none}
+.menu{position:absolute;right:0;top:36px;z-index:50;min-width:210px;padding:4px;border-radius:10px;background:#1c1c21;border:1px solid #ffffff1f;box-shadow:0 12px 30px #0008}
+.menu button{all:unset;cursor:pointer;display:block;padding:8px 10px;border-radius:7px;font-size:13px;color:#f4f4f6}.menu button:hover{background:#ffffff12}
 .note{flex-basis:100%;margin-top:-4px;font-size:12px;color:#71717b}
 .backup{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-radius:10px;background:#f5b83d14;border:1px solid #f5b83d40;color:#f5d38a;font-size:13px}
 .backup span{margin-right:auto}
@@ -788,8 +787,8 @@ const barCss=`:host{all:initial;display:block;box-sizing:border-box;width:min(11
 .backup [data-backup]{background:#f5b83d;color:#1d1300}.backup [data-backup]:hover{filter:brightness(1.08)}
 .backup [data-snooze]{color:#a3a3ad}.backup [data-snooze]:hover{color:#f4f4f6}
 :focus-visible{outline:2px solid var(--seen);outline-offset:2px}
-@media(max-width:640px){.bar{gap:10px 14px}.seg button{padding:6px 9px}}
-@media(prefers-reduced-motion:reduce){.fill,.switch,.switch:after{transition:none}}`;
+@media(max-width:640px){.seg button{padding:5px 8px}}
+@media(prefers-reduced-motion:reduce){.fill{transition:none}}`;
 function creatorRoute(){const m=location.pathname.match(/^\/([^/]+)\/user\/([^/]+)\/?$/);return m?{service:m[1],creatorId:m[2],query:new URLSearchParams(location.search).get('q')||''}:null}
 let barSignature='';
 function renderBar(){
@@ -812,16 +811,17 @@ function renderBar(){
  if(host.nextElementSibling!==anchor)anchor.before(host);
  barSignature=signature;
  const shadow=host.shadowRoot,fmt=n=>n.toLocaleString('de-DE');
- const progress=route.query||!total?`<strong>${fmt(pageSeen)}</strong> von ${fmt(tiles.length)} auf dieser Seite gesehen`:`<strong>${fmt(creatorSeen)}</strong> von ${fmt(total)} Posts gesehen`;
- const ratio=route.query||!total?(tiles.length?pageSeen/tiles.length:0):Math.min(1,creatorSeen/total);
- const seg=(id,label,count)=>`<button data-filter="${id}" aria-pressed="${ui.filter===id}">${label}<small>${fmt(count)}</small></button>`;
+ const pageMode=route.query||!total,seenN=pageMode?pageSeen:creatorSeen;
+ const progress=!seenN?'Noch nichts gesehen':`<strong>${fmt(seenN)}</strong> / ${fmt(pageMode?tiles.length:total)} ${pageMode?'auf dieser Seite':'gesehen'}`;
+ const ratio=pageMode?(tiles.length?pageSeen/tiles.length:0):Math.min(1,creatorSeen/total);
+ const seg=(id,label)=>`<button data-filter="${id}" aria-pressed="${ui.filter===id}">${label}</button>`;
  shadow.innerHTML=`<style>${barCss}</style><div class="bar" role="region" aria-label="Seen: Fortschritt und Filter">
 <span class="brand">seen<b>.</b></span>
-<div class="progress"><span class="progress-text">${progress}</span><div class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(ratio*100)}"><div class="fill" style="width:${(ratio*100).toFixed(1)}%"></div></div></div>
-<div class="seg" role="group" aria-label="Posts auf dieser Seite filtern">${seg('all','Alle',tiles.length)}${seg('unseen','Ungesehen',tiles.length-pageSeen)}${seg('seen','Gesehen',pageSeen)}</div>
-<button class="toggle" data-dim aria-pressed="${ui.dim}"><span class="switch"></span>Gesehene abdunkeln</button>
-<button class="icon-btn" data-backup title="Backup herunterladen" aria-label="Backup herunterladen">⤓</button>
-<button class="icon-btn" data-design title="Darstellung anpassen" aria-label="Darstellung anpassen">⚙</button>
+<span class="progress">${progress}${seenN?`<span class="track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(ratio*100)}"><span class="fill" style="display:block;width:${Math.max(2,ratio*100).toFixed(1)}%"></span></span>`:''}</span>
+<span class="spacer"></span>
+<div class="seg" role="group" aria-label="Posts auf dieser Seite filtern">${seg('all','Alle')}${seg('unseen','Offen')}${seg('seen','Gesehen')}</div>
+<button class="icon-btn" data-dim aria-pressed="${ui.dim}" title="Gesehene abdunkeln" aria-label="Gesehene abdunkeln"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.6 9.6 0 0 1 12 5c4 0 7.3 2.3 9.5 7-.6 1.3-1.3 2.4-2.2 3.4M6.6 6.6C4.6 7.9 3.1 9.7 2.5 12c2.2 4.7 5.5 7 9.5 7 1.6 0 3.1-.4 4.4-1.1M3 3l18 18"/></svg></button>
+<details class="more"><summary class="icon-btn" title="Einstellungen" aria-label="Einstellungen">⚙</summary><div class="menu"><button data-design>Rahmen gestalten</button><button data-backup>Backup herunterladen</button></div></details>
 ${ui.filter!=='all'?'<span class="note">Der Filter gilt für die Posts auf dieser Seite.</span>':''}
 ${due?`<div class="backup" role="status"><span>${due} Deine Sammlung liegt nur in diesem Browser.</span><button data-backup>Jetzt sichern</button><button data-snooze>Später</button></div>`:''}</div>`;
  shadow.host.style.setProperty('--seen',getComputedStyle(root).getPropertyValue('--paw-seen-color')||'#5ee08f');
@@ -829,6 +829,7 @@ ${due?`<div class="backup" role="status"><span>${due} Deine Sammlung liegt nur i
  shadow.querySelector('[data-dim]').onclick=()=>{GM_setValue(UI_KEY,{...readUi(),dim:!readUi().dim});barSignature='';renderBar()};
  shadow.querySelector('[data-design]').onclick=openFrameSettings;
  shadow.querySelectorAll('[data-backup]').forEach(b=>b.onclick=download);
+ shadow.querySelectorAll('.menu button').forEach(b=>b.addEventListener('click',()=>{shadow.querySelector('.more').open=false}));
  const snooze=shadow.querySelector('[data-snooze]');if(snooze)snooze.onclick=()=>{GM_setValue(BACKUP_SNOOZE,Date.now()+7*864e5);barSignature='';renderBar()};
 }
 
