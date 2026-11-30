@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.5
+// @version      2.19.6
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -600,7 +600,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.5');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.6');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -612,7 +612,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.5'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.6'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -789,6 +789,33 @@ const barCss=`:host{all:initial;display:block;box-sizing:border-box;width:min(11
 :focus-visible{outline:2px solid var(--seen);outline-offset:2px}
 @media(max-width:640px){.seg button{padding:5px 8px}}
 @media(prefers-reduced-motion:reduce){.fill{transition:none}}`;
+// "Gesehen" lists every seen post of this creator from the stored records, not only this page's cards:
+// copies of a card on the page, filled with each post's link, title and thumbnail, replace the page's grid.
+function seenAll(on,keys){
+ let box=document.getElementById('paw-seen-all');
+ const template=document.querySelector('.card-list .paw-seen-tile:not(#paw-seen-all *)'),items=template?.parentElement;
+ document.documentElement.toggleAttribute('data-paw-all',!!(on&&items));
+ for(const el of document.querySelectorAll('[data-paw-hidden]'))if(!on||el!==items)el.removeAttribute('data-paw-hidden');
+ if(!on||!items){box?.remove();return}
+ items.setAttribute('data-paw-hidden','');
+ if(!box){box=items.cloneNode(false);box.id='paw-seen-all';box.removeAttribute('data-paw-hidden')}
+ if(box.previousElementSibling!==items)items.after(box);
+ const sig=keys.join(',');if(box.dataset.sig===sig)return;box.dataset.sig=sig;
+ box.replaceChildren(...keys.map(k=>{
+  const m=GM_getValue(M+k,{}),[service,creatorId,postId]=k.split('/'),card=template.cloneNode(true);
+  card.querySelector(':scope>.paw-card-ui')?.remove();
+  for(const c of [...card.classList])if(c.startsWith('paw-'))card.classList.remove(c);
+  delete card.dataset.pawKey;
+  for(const a of card.querySelectorAll('a[href*="/post/"]'))a.href=`https://pawchive.pw/${service}/user/${creatorId}/post/${postId}`;
+  const h=card.querySelector('.post-card__header,.post-card__title');if(h)h.textContent=m.title||`Post ${postId}`;
+  const img=card.querySelector('img'),thumb=safeThumbnail(m.thumbnail);
+  if(img){if(thumb){img.removeAttribute('srcset');img.loading='lazy';img.src=thumb}else img.remove()}
+  // The template's date / attachment line belongs to another post.
+  card.querySelector('.post-card__footer,footer')?.remove();
+  return card;
+ }));
+ setTimeout(schedule,0);
+}
 function creatorRoute(){const m=location.pathname.match(/^\/([^/]+)\/user\/([^/]+)\/?$/);return m?{service:m[1],creatorId:m[2],query:new URLSearchParams(location.search).get('q')||''}:null}
 let barSignature='';
 function renderBar(){
@@ -797,8 +824,10 @@ function renderBar(){
  if(!route){host?.remove();root.removeAttribute('data-paw-filter');root.removeAttribute('data-paw-dim');barSignature='';return}
  const ui=readUi();
  root.setAttribute('data-paw-filter',ui.filter);root.toggleAttribute('data-paw-dim',ui.dim);
- const tiles=[...document.querySelectorAll('.card-list .paw-seen-tile')],pageSeen=tiles.filter(t=>t.classList.contains('paw-is-seen')).length;
- const prefix=P+route.service+'/'+route.creatorId+'/',creatorSeen=GM_listValues().filter(k=>k.startsWith(prefix)&&GM_getValue(k,false)).length;
+ const tiles=[...document.querySelectorAll('.card-list .paw-seen-tile:not(#paw-seen-all *)')],pageSeen=tiles.filter(t=>t.classList.contains('paw-is-seen')).length;
+ // Newest post first (post ids grow over time), like Pawchive's own list.
+ const prefix=P+route.service+'/'+route.creatorId+'/',seenKeys=GM_listValues().filter(k=>k.startsWith(prefix)&&GM_getValue(k,false)).map(k=>k.slice(P.length)).sort((a,b)=>(+b.split('/')[2]||0)-(+a.split('/')[2]||0)),creatorSeen=seenKeys.length;
+ seenAll(ui.filter==='seen'&&!route.query,seenKeys);
  const totalMatch=(document.querySelector('#paginator-top small')?.textContent||'').match(/of\s+([\d.,]+)/i),total=totalMatch?Number(totalMatch[1].replace(/[.,]/g,'')):0;
  const due=backupDue(),signature=JSON.stringify([ui,tiles.length,pageSeen,creatorSeen,total,route.query,due]);
  const anchor=document.querySelector('#paginator-top')||document.querySelector('.card-list');if(!anchor)return;
@@ -822,7 +851,7 @@ function renderBar(){
 <div class="seg" role="group" aria-label="Posts auf dieser Seite filtern">${seg('all','Alle')}${seg('unseen','Offen')}${seg('seen','Gesehen')}</div>
 <button class="icon-btn" data-dim aria-pressed="${ui.dim}" title="Gesehene abdunkeln" aria-label="Gesehene abdunkeln"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8M9.4 5.2A9.6 9.6 0 0 1 12 5c4 0 7.3 2.3 9.5 7-.6 1.3-1.3 2.4-2.2 3.4M6.6 6.6C4.6 7.9 3.1 9.7 2.5 12c2.2 4.7 5.5 7 9.5 7 1.6 0 3.1-.4 4.4-1.1M3 3l18 18"/></svg></button>
 <details class="more"><summary class="icon-btn" title="Einstellungen" aria-label="Einstellungen">⚙</summary><div class="menu"><button data-design>Rahmen gestalten</button><button data-backup>Backup herunterladen</button></div></details>
-${ui.filter!=='all'?'<span class="note">Der Filter gilt für die Posts auf dieser Seite.</span>':''}
+${ui.filter==='unseen'||ui.filter==='seen'&&route.query?'<span class="note">Der Filter gilt für die Posts auf dieser Seite.</span>':''}
 ${due?`<div class="backup" role="status"><span>${due} Deine Sammlung liegt nur in diesem Browser.</span><button data-backup>Jetzt sichern</button><button data-snooze>Später</button></div>`:''}</div>`;
  shadow.host.style.setProperty('--seen',getComputedStyle(root).getPropertyValue('--paw-seen-color')||'#5ee08f');
  shadow.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{GM_setValue(UI_KEY,{...readUi(),filter:b.dataset.filter});barSignature='';renderBar()});
@@ -942,6 +971,7 @@ const css=`.paw-seen-tile{--paw-card-radius:10px;position:relative!important;bor
 html[data-paw-dim] .paw-seen-tile.paw-is-seen>a{opacity:.35!important;filter:grayscale(.7)!important;transition:opacity .2s,filter .2s!important}
 html[data-paw-dim] .paw-seen-tile.paw-is-seen:is(:hover,:focus-within)>a{opacity:1!important;filter:none!important}
 html[data-paw-filter=unseen] .card-list .paw-seen-tile.paw-is-seen,html[data-paw-filter=seen] .card-list .paw-seen-tile:not(.paw-is-seen){display:none!important}
+[data-paw-hidden],html[data-paw-all] #paginator-top,html[data-paw-all] #paginator-bottom{display:none!important}
 @media(prefers-reduced-motion:reduce){.paw-card-ui,.paw-actions,.paw-act{transition:none!important}}`;
 
 function scan(){
