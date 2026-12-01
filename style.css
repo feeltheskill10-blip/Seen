@@ -31,7 +31,8 @@ img{display:block}
 .topbar.scrolled{background:#09090be6;backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);box-shadow:0 1px 0 var(--line)}
 .brand{display:flex;align-items:center;font-family:"Bodoni Moda",Didot,"Bodoni 72",Georgia,serif;font-style:italic;font-weight:500;font-size:1.9rem;line-height:1;letter-spacing:-.01em;flex:none;color:var(--text);text-decoration:none}
 .brand-dot{color:var(--seen)}
-.mainnav{display:flex;gap:.25rem;flex:1;min-width:0}
+.mainnav{display:flex;gap:.25rem;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;padding:6px;margin:-6px}
+.mainnav::-webkit-scrollbar{display:none}
 .mainnav button{border:0;background:none;color:var(--muted);padding:.5rem .8rem;border-radius:999px;font-size:.92rem;font-weight:550;display:flex;align-items:center;gap:.45rem;white-space:nowrap;transition:color .2s,background .2s}
 .mainnav button:hover{color:var(--text)}
 .mainnav button.active{color:var(--text);background:#ffffff12}
@@ -476,13 +477,15 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 @media (min-width:1400px){.row-track{--cols:5.2}.row-creators .row-track{--cols:4.2}.row-series .row-track{--cols:6.2}}
 @media (min-width:2200px){.row-track{--cols:6.2}.row-creators .row-track{--cols:5.2}.row-series .row-track{--cols:7.2}}
 @media (hover:none){.tile-save{opacity:1;transform:none}}
-@media (max-width:1100px){.sync-pill{max-width:12rem}}
-@media (max-width:900px){
+/* Two-row top bar up to 1100px: with the bell, nav and buttons no longer fit in one row below that. */
+@media (max-width:1100px){
+  .sync-pill{max-width:12rem}
   :root{--nav-h:6.2rem}
   .topbar{flex-wrap:wrap;height:auto;min-height:var(--nav-h);padding-top:.7rem;gap:.4rem 1rem;align-content:flex-start;background:#09090bf0}
-  .mainnav{order:3;flex:1 0 100%;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--gutter) * -1);padding:0 var(--gutter) .55rem}
-  .mainnav::-webkit-scrollbar{display:none}
+  .mainnav{order:3;flex:1 0 100%;margin:-6px calc(var(--gutter) * -1) 0;padding:6px var(--gutter) .55rem}
   .top-actions{margin-left:auto}
+}
+@media (max-width:900px){
   .sync-pill{max-width:9.5rem}
   .hero{min-height:auto}
   .hero-inner{grid-template-columns:1fr;padding-top:calc(var(--nav-h) + 1.5rem)}
@@ -650,7 +653,7 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 .tile-code b{flex:none;color:var(--seen);font-weight:700;font-variant-numeric:tabular-nums}
 .tile-code span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Notification bell + panel. */
-.notif{position:relative}
+.notif,#notifBtn{position:relative}
 .notif-count{position:absolute;top:.15rem;right:.1rem;min-width:1.05rem;height:1.05rem;padding:0 .25rem;border-radius:99px;background:var(--seen);color:#06210f;font-size:.65rem;font-weight:800;display:grid;place-items:center;line-height:1;pointer-events:none}
 .notif-count[hidden],.notif-panel[hidden]{display:none}
 .notif-panel{width:22rem;max-width:calc(100vw - 2rem);max-height:70vh;overflow:auto;z-index:60}
@@ -664,3 +667,5 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 .notif-text b{font-size:.86rem;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .notif-text small{font-size:.74rem;color:var(--muted)}
 .notif-empty{margin:.3rem .6rem .7rem;font-size:.82rem;line-height:1.45;color:var(--muted)}
+/* Phones: the bell isn't at the right edge, so the list spans the top bar instead of running off the left side. */
+@media (max-width:600px){.notif{position:static}.notif-panel{left:var(--gutter);right:var(--gutter);width:auto;max-width:none}}
