@@ -17,6 +17,12 @@ function normalize(p){if(!p||typeof p!=='object')throw Error('Ungültiger Eintra
 const paths={grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',bookmark:'M6 3h12v18l-6-4-6 4Z',users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M16 4a4 4 0 0 1 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',clock:'M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',shield:'M12 3 3 7v6c0 5 9 9 9 9s9-4 9-9V7Z M8 12l3 3 5-6',sync:'M20 7a9 9 0 0 0-15-2L2 8 M2 3v5h5 M4 17a9 9 0 0 0 15 2l3-3 M22 21v-5h-5',download:'M12 3v12 M7 10l5 5 5-5 M4 17v4h16v-4',upload:'M12 16V4 M7 9l5-5 5 5 M4 17v4h16v-4',plus:'M12 5v14 M5 12h14',search:'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',list:'M9 5h12 M9 12h12 M9 19h12 M3 5h.01 M3 12h.01 M3 19h.01',spark:'m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z',check:'M5 12l4 4L19 6',arrow:'M7 17 17 7 M7 7h10v10',eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',play:'M7 4.5v15l12.5-7.5Z',copy:'M9 9h11v11H9z M5 15H4V4h11v1',dots:'M5 12h.01 M12 12h.01 M19 12h.01',frame:'M4 4h16v16H4z M8 8h8v8H8z',left:'M15 18l-6-6 6-6',right:'M9 18l6-6-6-6'};
 function icon(name){return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name==='dots'?3:1.7}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]||paths.grid}"/></svg>`}
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
+// Bell in the top bar: lists running series whose next episode is already on Pawchive (from the script's
+// creator feeds / series search). The count shows the ones not opened yet; read ids stay in this browser.
+paths.bell='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9 M10.3 21a1.94 1.94 0 0 0 3.4 0';
+document.querySelector('.top-actions').insertAdjacentHTML('afterbegin',`<div class="notif" id="notif"><button id="notifBtn" class="icon-btn" aria-label="Benachrichtigungen" aria-expanded="false" aria-controls="notifPanel">${icon('bell')}<b class="notif-count" id="notifCount" hidden></b></button><div class="menu-panel notif-panel" id="notifPanel" hidden></div></div>`);
+const NOTIF_KEY='seen-notif-read-v1';let notifRead=new Set(),notifItems=[];
+try{notifRead=new Set(JSON.parse(localStorage.getItem(NOTIF_KEY)||'[]'))}catch{}
 $('#setupStatus').onclick=()=>$('#setup').showModal();
 $('#backupSetup').onclick=()=>$('#backup').click();
 let undoState=null;
@@ -481,6 +487,7 @@ function render(){
  clearTimeout(renderTimer);
  const a=data(),home=view==='all'&&!activeCreator&&!activeSeries,series=buildSeries(a);
  seriesByPost=new Map();seriesOfPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.name);seriesOfPost.set(ep.p.id,s)}
+ updateNotifs(series);
  requestSeriesSearch(series);requestPosters(series);
  // IMDb links on the series page, and the "finished" state for every series card.
  for(const s of series)requestImdb(s.name);
@@ -610,3 +617,27 @@ route();
 // Keep the initial-letter fallback visible if a remote image is unavailable.
 // A blocked or broken remote image is hidden and requested through the userscript instead.
 document.addEventListener('error',event=>{const img=event.target;if(!(img instanceof HTMLImageElement)||!['post-thumbnail','creator-avatar','hero-image','hero-bg','creator-cover','creator-banner'].some(name=>img.classList.contains(name)))return;img.hidden=true;if(img.dataset.orig&&!img.src.startsWith('data:'))requestImage(img.dataset.orig)},true);
+// ── Notifications (bell): next episode of a running series is on Pawchive and not watched yet.
+function updateNotifs(series){
+ notifItems=demoMode?[]:series.filter(s=>s.next.p&&!s.next.p.seen&&!seriesComplete(s)).map(s=>({s,p:s.next.p}))
+  .sort((a,b)=>(Date.parse(b.p.published)||0)-(Date.parse(a.p.published)||0));
+ const unread=notifItems.filter(x=>!notifRead.has(x.p.id)).length,c=$('#notifCount');
+ c.hidden=!unread;c.textContent=unread>9?'9+':String(unread);
+ $('#notifBtn').setAttribute('aria-label',unread?`Benachrichtigungen: ${unread} neue Folge${unread===1?'':'n'}`:'Benachrichtigungen');
+ if(!$('#notifPanel').hidden)drawNotifs();
+}
+function drawNotifs(){
+ $('#notifPanel').innerHTML='<p class="notif-head">Neue Folgen</p>'+(notifItems.length?notifItems.map(({s,p})=>`<a class="notif-item${notifRead.has(p.id)?'':' is-new'}" href="#serie/${encodeURIComponent(s.key)}"><span class="notif-thumb" style="--h:${hue(s.ref)}">${image(p)}</span><span class="notif-text"><b>${esc(s.name)} · ${esc(postEpisodes(p,s.noSeason)||epLabel(s.next,s.noSeason))}</b><small>${esc(s.ref.creator)}${p.published?' · '+esc(date(p.published)):''}</small></span></a>`).join('')
+  :'<p class="notif-empty">Keine neuen Folgen. Sobald ein Creator die nächste Folge einer deiner Serien hochlädt, erscheint sie hier.</p>');
+}
+function closeNotifs(){$('#notifPanel').hidden=true;$('#notifBtn').setAttribute('aria-expanded','false')}
+$('#notifBtn').addEventListener('click',e=>{
+ e.stopPropagation();if(!$('#notifPanel').hidden){closeNotifs();return}
+ // Draw first so this opening still highlights what is new, then count it as read.
+ drawNotifs();$('#notifPanel').hidden=false;$('#notifBtn').setAttribute('aria-expanded','true');
+ for(const x of notifItems)notifRead.add(x.p.id);
+ try{localStorage.setItem(NOTIF_KEY,JSON.stringify([...notifRead].slice(-500)))}catch{}
+ $('#notifCount').hidden=true;$('#notifBtn').setAttribute('aria-label','Benachrichtigungen');
+});
+document.addEventListener('click',e=>{if(!e.target.closest('#notif')||e.target.closest('.notif-item'))closeNotifs()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#notifPanel').hidden){closeNotifs();$('#notifBtn').focus()}});
