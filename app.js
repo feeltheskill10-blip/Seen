@@ -18,12 +18,14 @@ const paths={grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',bookma
 function icon(name){return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name==='dots'?3:1.7}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]||paths.grid}"/></svg>`}
 document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));
 // Bell in the top bar: new uploads of running series from the Serien tab (via the script's creator feeds).
-// Entries stay (and count) until deleted with the trash icon; deleted ids stay in this browser. State sits up here: render() runs before the end of the file.
+// Entries are stored in this browser and stay until deleted with the trash icon. State sits up here: render() runs before the end of the file.
 paths.bell='M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9 M10.3 21a1.94 1.94 0 0 0 3.4 0';
 paths.trash='M3 6h18 M8 6V4h8v2 M19 6l-1 14H6L5 6 M10 11v6 M14 11v6';
 document.querySelector('.top-actions').insertAdjacentHTML('afterbegin',`<div class="notif" id="notif"><button id="notifBtn" class="icon-btn" aria-label="Benachrichtigungen" aria-expanded="false" aria-controls="notifPanel">${icon('bell')}<b class="notif-count" id="notifCount" hidden></b></button><div class="menu-panel notif-panel" id="notifPanel" hidden></div></div>`);
-const NOTIF_KEY='seen-notif-deleted-v1',NOTIF_DAYS=14;let notifGone=new Set(),notifItems=[],notifTest=[],notifHtml='';
-try{notifGone=new Set(JSON.parse(localStorage.getItem(NOTIF_KEY)||'[]'));localStorage.removeItem('seen-notif-read-v1')}catch{}
+const NOTIF_KEY='seen-notifs-v2',NOTIF_DAYS=14,NOTIF_POP=5,NOTIF_EMPTY='Sobald ein Creator eine neue Folge einer deiner Serien hochlädt, erscheint sie hier.';
+let notifList=[],notifGone=new Set(),notifFresh=new Set(),notifHtml='';
+// v2 keeps the entries themselves; the deleted ids of the earlier version are taken over once.
+try{const st=JSON.parse(localStorage.getItem(NOTIF_KEY)||'null');if(st&&Array.isArray(st.list)){notifList=st.list.filter(x=>x&&typeof x.id==='string'&&typeof x.key==='string');notifGone=new Set(Array.isArray(st.gone)?st.gone:[])}else notifGone=new Set(JSON.parse(localStorage.getItem('seen-notif-deleted-v1')||'[]'));localStorage.removeItem('seen-notif-deleted-v1');localStorage.removeItem('seen-notif-read-v1')}catch{}
 $('#setupStatus').onclick=()=>$('#setup').showModal();
 $('#backupSetup').onclick=()=>$('#backup').click();
 let undoState=null;
@@ -508,7 +510,8 @@ function render(){
  origin.hidden=svc!=='patreon'||!cid;
  if(!origin.hidden){origin.href=/^\d+$/.test(cid)?'https://www.patreon.com/user?u='+cid:'https://www.patreon.com/'+encodeURIComponent(cid);origin.title='Auf Patreon öffnen';origin.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.957 7.21c-.004-3.064-2.391-5.576-5.191-6.482-3.478-1.125-8.064-.962-11.384.604C2.357 3.231 1.093 7.391 1.046 11.54c-.039 3.411.302 12.396 5.369 12.46 3.765.047 4.326-4.804 6.068-7.141 1.24-1.662 2.836-2.132 4.801-2.618 3.376-.836 5.678-3.501 5.673-7.031Z"/></svg>Patreon<span aria-hidden="true">↗</span>`}
  const seriesView=view==='series'||!!activeSeries;
- $('.tools').hidden=seriesView;
+ $('.tools').hidden=seriesView||view==='notifs';$('.browse-head').classList.toggle('is-notifs',view==='notifs');
+ if(view==='notifs'){renderNotifPage();sync();return}
  if(seriesView){
   const s=activeSeries?series.find(x=>x.key===activeSeries):null,content=$('#content'),back=$('#creatorBack');
   back.hidden=!activeSeries;back.href='#series';back.textContent='← Alle Serien';
@@ -558,9 +561,9 @@ function render(){
 }
 function sync(){document.querySelectorAll('[data-view]').forEach(b=>{const active=b.dataset.view===(activeCreator?'creators':activeSeries?'series':view);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});document.querySelectorAll('[data-status]').forEach(b=>{b.classList.toggle('selected',b.dataset.status===status);b.setAttribute('aria-pressed',String(b.dataset.status===status))})}
 function navigate(next){const hash=next==='all'?'':('#'+next);if(location.hash===hash)route();else location.hash=hash}
-function route(){activeCreator='';activeSeries='';const hash=location.hash.slice(1);if(hash.startsWith('creator/')){try{activeCreator=decodeURIComponent(hash.slice(8))}catch{}view='library'}else if(hash.startsWith('serie/')){try{activeSeries=decodeURIComponent(hash.slice(6))}catch{}view='series';seriesJumpPending=true}else view=['library','creators','history','saved','series'].includes(hash)?hash:'all';$('#creatorFilter').value='';$('#search').value='';status='all';sync();render();window.scrollTo({top:0})}
+function route(){activeCreator='';activeSeries='';const hash=location.hash.slice(1);if(hash.startsWith('creator/')){try{activeCreator=decodeURIComponent(hash.slice(8))}catch{}view='library'}else if(hash.startsWith('serie/')){try{activeSeries=decodeURIComponent(hash.slice(6))}catch{}view='series';seriesJumpPending=true}else view=hash==='benachrichtigungen'?'notifs':['library','creators','history','saved','series'].includes(hash)?hash:'all';if(view!=='notifs')notifFresh.clear();$('#creatorFilter').value='';$('#search').value='';status='all';sync();render();window.scrollTo({top:0})}
 window.addEventListener('hashchange',route);
-function focusSearch(){if(view==='all'||view==='creators'||view==='series'||activeCreator)navigate('library');requestAnimationFrame(()=>$('#search').focus())}
+function focusSearch(){if(view==='all'||view==='creators'||view==='series'||view==='notifs'||activeCreator)navigate('library');requestAnimationFrame(()=>$('#search').focus())}
 const more=$('#moreMenu');
 document.addEventListener('click',e=>{
  if(more.open&&!e.target.closest('#moreMenu'))more.open=false;
@@ -618,53 +621,90 @@ route();
 // Keep the initial-letter fallback visible if a remote image is unavailable.
 // A blocked or broken remote image is hidden and requested through the userscript instead.
 document.addEventListener('error',event=>{const img=event.target;if(!(img instanceof HTMLImageElement)||!['post-thumbnail','creator-avatar','hero-image','hero-bg','creator-cover','creator-banner'].some(name=>img.classList.contains(name)))return;img.hidden=true;if(img.dataset.orig&&!img.src.startsWith('data:'))requestImage(img.dataset.orig)},true);
-// ── Notifications (bell): every unseen episode post of a running series published in the last NOTIF_DAYS days,
-// also when you are behind in that series. Older posts (backlog, series-search hits) never count as new.
-// Saved posts don't either: posts in the collection carry no publish date. An entry also leaves once you have seen the episode.
+// ── Notifications (bell): every unseen episode post of a running series published in the last NOTIF_DAYS days
+// becomes an entry, also when you are behind in that series. Older posts (backlog, series-search hits) never count as new.
+// Entries are stored and stay until deleted with the trash icon, or until you have seen the episode.
+// The badge counts unread entries; opening the list (or the history page) marks them read.
+function saveNotifs(){try{localStorage.setItem(NOTIF_KEY,JSON.stringify({list:notifList,gone:[...notifGone].slice(-2000)}))}catch{}}
+function markNotifsRead(){let changed=false;for(const x of notifList)if(!x.read){x.read=true;notifFresh.add(x.id);changed=true}if(changed)saveNotifs()}
 function updateNotifs(series){
- const floor=Date.now()-NOTIF_DAYS*864e5,items=[...notifTest];
- if(!demoMode)for(const s of series){
-  if(seriesComplete(s))continue;const ids=new Set();
-  for(const {p} of s.eps.values())if(!p.seen&&!ids.has(p.id)&&(Date.parse(p.published)||0)>floor){ids.add(p.id);items.push({s,p})}
+ if(!demoMode){
+  const floor=Date.now()-NOTIF_DAYS*864e5,byId=new Map(notifList.map(x=>[x.id,x])),seen=new Set(posts.filter(p=>p.seen).map(p=>p.id)),before=JSON.stringify(notifList);
+  for(const s of series){
+   if(seriesComplete(s))continue;
+   for(const {p} of s.eps.values()){
+    if(p.seen||notifGone.has(p.id)||!((Date.parse(p.published)||0)>floor))continue;
+    const old=byId.get(p.id),e={id:p.id,title:p.title||'',thumbnail:p.thumbnail||old?.thumbnail||'',url:p.url||old?.url||'',published:p.published,key:s.key,name:s.name,noSeason:!!s.noSeason,creator:s.ref.creator||'',h:hue(s.ref),read:!!old?.read,at:old?.at||Date.now()};
+    if(old)Object.assign(old,e);else{notifList.push(e);byId.set(e.id,e)}
+   }
+  }
+  notifList=notifList.filter(x=>!seen.has(x.id)).sort((x,y)=>(Date.parse(y.published)||0)-(Date.parse(x.published)||0));
+  // Cap: the oldest entries beyond 300 count as deleted, so they don't come back.
+  for(const x of notifList.splice(300))notifGone.add(x.id);
+  if(JSON.stringify(notifList)!==before)saveNotifs();
  }
- notifItems=items.filter(x=>!notifGone.has(x.p.id)).sort((x,y)=>Date.parse(y.p.published)-Date.parse(x.p.published));
  showNotifState();
 }
 function showNotifState(){
- const n=notifItems.length,c=$('#notifCount');
+ // Entries arriving while the list or the history page is open are read right away.
+ if(!$('#notifPanel').hidden||view==='notifs')markNotifsRead();
+ const n=notifList.filter(x=>!x.read).length,c=$('#notifCount');
  c.hidden=!n;c.textContent=n>9?'9+':String(n);
  $('#notifBtn').setAttribute('aria-label',n?`Benachrichtigungen: ${n} neue Folge${n===1?'':'n'}`:'Benachrichtigungen');
  if(!$('#notifPanel').hidden)drawNotifs();
 }
+// One entry, in the list and on the history page. The trash button sits next to the link (a button inside a link is not allowed).
+function notifRow(x,page){
+ const code=postEpisodes(x,x.noSeason),label=x.name+(code?' · '+code:''),isNew=!x.read||notifFresh.has(x.id);
+ const open=page&&/^https:\/\//.test(x.url)?`<a class="notif-open" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="Auf Pawchive öffnen" aria-label="${esc(label)} auf Pawchive öffnen">Öffnen<span aria-hidden="true">↗</span></a>`:'';
+ return `<div class="notif-item${isNew?' is-new':''}"><a class="notif-link" href="#serie/${encodeURIComponent(x.key)}"><span class="notif-thumb" style="--h:${Number(x.h)||0}">${image(x)}</span><span class="notif-text"><b>${isNew?'<i class="notif-dot" title="Neu"></i>':''}${esc(label)}</b><small>${esc(x.creator)} · ${esc(date(x.published))}</small></span></a>${open}<button class="notif-del" data-notif-del="${esc(x.id)}" title="Benachrichtigung löschen" aria-label="Benachrichtigung löschen: ${esc(label)}">${icon('trash')}</button></div>`;
+}
+function notifClear(){return `<button class="notif-clear" data-notif-clear title="Alle Benachrichtigungen löschen">${icon('trash')}Alle löschen</button>`}
+// The list shows the newest NOTIF_POP entries; from one more on, a link leads to the history page with all of them.
 // Rebuilt only when its content changed, so frequent data refreshes keep the list's scroll position and images.
-// The trash button sits next to the link (a button inside a link is not allowed).
 function drawNotifs(){
- const html=`<div class="notif-head"><span>Neue Folgen</span>${notifItems.length>1?`<button class="notif-clear" data-notif-clear title="Alle Benachrichtigungen löschen">${icon('trash')}Alle löschen</button>`:''}</div>`+(notifItems.length?notifItems.slice(0,40).map(({s,p})=>{const code=postEpisodes(p,s.noSeason),label=s.name+(code?' · '+code:'');return `<div class="notif-item"><a class="notif-link" href="#serie/${encodeURIComponent(s.key)}"><span class="notif-thumb" style="--h:${hue(s.ref)}">${image(p)}</span><span class="notif-text"><b>${esc(label)}</b><small>${esc(s.ref.creator)} · ${esc(date(p.published))}</small></span></a><button class="notif-del" data-notif-del="${esc(p.id)}" title="Benachrichtigung löschen" aria-label="Benachrichtigung löschen: ${esc(label)}">${icon('trash')}</button></div>`}).join('')
-  :`<p class="notif-empty">Keine neuen Folgen in den letzten ${NOTIF_DAYS} Tagen. Sobald ein Creator eine neue Folge einer deiner Serien hochlädt, erscheint sie hier.</p>`);
+ const n=notifList.length;
+ const html=`<div class="notif-head"><span>Neue Folgen</span>${n>1?notifClear():''}</div>`+(n?notifList.slice(0,NOTIF_POP).map(x=>notifRow(x,false)).join('')
+  +(n>NOTIF_POP?`<a class="notif-all" href="#benachrichtigungen">Alle anzeigen (${n})${icon('arrow')}</a>`:'')
+  :`<p class="notif-empty">Keine neuen Folgen. ${NOTIF_EMPTY}</p>`);
  if(html!==notifHtml){notifHtml=html;$('#notifPanel').innerHTML=html}
 }
-function closeNotifs(){if($('#notifPanel').hidden)return;$('#notifPanel').hidden=true;$('#notifBtn').setAttribute('aria-expanded','false')}
+// History page (#benachrichtigungen): the same entries as the bell, all of them.
+function renderNotifPage(){
+ const n=notifList.length,content=$('#content');
+ $('#creatorBack').hidden=true;$('#detailAvatar').hidden=true;$('#detailAvatar').innerHTML='';
+ $('#pageEyebrow').textContent='Glocke';$('#pageTitle').textContent='Benachrichtigungs­verlauf';
+ $('#pageDescription').textContent='Neue Folgen deiner Serien. Sie bleiben hier, bis du sie löschst oder die Folge gesehen hast.';
+ $('#resultCount').textContent=n+(n===1?' Folge':' Folgen');
+ content.className=n?'notif-page':'';
+ content.innerHTML=n?`<div class="notif-page-head">${notifClear()}</div>`+notifList.map(x=>notifRow(x,true)).join('')
+  :`<div class="empty"><div class="empty-icon">${icon('bell')}</div><h3>Keine Benachrichtigungen.</h3><p>${NOTIF_EMPTY}</p></div>`;
+}
+// Closing marks everything read; the "new" dots stay only when "Alle anzeigen" leads to the history page.
+function closeNotifs(keepDots){if($('#notifPanel').hidden)return;markNotifsRead();$('#notifPanel').hidden=true;$('#notifBtn').setAttribute('aria-expanded','false');if(!keepDots&&view!=='notifs')notifFresh.clear();showNotifState()}
 $('#notifBtn').addEventListener('click',()=>{
  if(!$('#notifPanel').hidden){closeNotifs();return}
  $('#notifPanel').hidden=false;$('#notifBtn').setAttribute('aria-expanded','true');showNotifState();
 });
-// Trash: deletes one entry (or all); the list stays open and keyboard focus moves to the next entry's trash.
-$('#notifPanel').addEventListener('click',e=>{
+// Trash (list and history page): deletes one entry or all of them; keyboard focus moves to the next entry's trash.
+document.addEventListener('click',e=>{
  const one=e.target.closest('[data-notif-del]'),all=e.target.closest('[data-notif-clear]');if(!one&&!all)return;
- const dels=[...document.querySelectorAll('#notifPanel [data-notif-del]')],at=one?dels.indexOf(one):0;
- for(const x of notifItems)if(all||x.p.id===one.dataset.notifDel)notifGone.add(x.p.id);
- try{localStorage.setItem(NOTIF_KEY,JSON.stringify([...notifGone].filter(id=>!id.startsWith('test/')).slice(-1000)))}catch{}
- notifItems=notifItems.filter(x=>!notifGone.has(x.p.id));notifTest=notifTest.filter(x=>!notifGone.has(x.p.id));showNotifState();
- const left=document.querySelectorAll('#notifPanel [data-notif-del]');(left[Math.min(at,left.length-1)]||$('#notifBtn')).focus();
+ const scope=one?.closest('#notifPanel')||all?.closest('#notifPanel')?'#notifPanel':'#content';
+ const at=one?[...document.querySelectorAll(scope+' [data-notif-del]')].indexOf(one):0;
+ for(const x of notifList)if(all||x.id===one.dataset.notifDel)notifGone.add(x.id);
+ notifList=notifList.filter(x=>!notifGone.has(x.id));saveNotifs();
+ if(view==='notifs')render();else showNotifState();
+ const left=document.querySelectorAll(scope+' [data-notif-del]');(left[Math.min(at,left.length-1)]||$('#notifBtn')).focus();
 });
 // No stopPropagation on the bell: the "more" menu has to close when the bell opens (and the other way round).
 // A clicked trash button is already gone from the page here (list redrawn), so detached targets don't count as outside.
-document.addEventListener('click',e=>{if(e.target.isConnected&&(!e.target.closest('#notif')||e.target.closest('.notif-link')))closeNotifs()});
-// Test from the browser console (F12): seenTestNotifs() adds a made-up new episode for up to 3 of your series.
-// They stay until deleted or the page is reloaded; your collection is not touched.
-window.seenTestNotifs=()=>{
- const now=Date.now(),ser=buildSeries(posts).slice(0,3);if(!ser.length)return 'Noch keine Serie erkannt.';
- notifTest=ser.map((s,i)=>({s,p:{id:`test/${now}/${i}`,title:`${s.name} ${s.last.s}x${s.last.e+1+i}`,published:new Date(now-i*36e5).toISOString(),thumbnail:s.cover?.thumbnail||''}}));
- render();return notifTest.length+' Test-Benachrichtigungen hinzugefügt';
+document.addEventListener('click',e=>{if(e.target.isConnected&&(!e.target.closest('#notif')||e.target.closest('.notif-link,.notif-all')))closeNotifs(!!e.target.closest('.notif-all'))});
+// Test from the browser console (F12): seenTestNotifs(8) adds 8 made-up new episodes of your series (default 3).
+// They behave like real entries and stay until deleted; your collection is not touched.
+window.seenTestNotifs=(count=3)=>{
+ const now=Date.now(),ser=buildSeries(posts);if(!ser.length)return 'Noch keine Serie erkannt.';
+ for(let i=0;i<count;i++){const s=ser[i%ser.length];notifList.unshift({id:`test/${now}/${i}`,title:`${s.name} ${s.last.s}x${s.last.e+1+i}`,thumbnail:s.cover?.thumbnail||'',url:'',published:new Date(now-i*6e4).toISOString(),key:s.key,name:s.name,noSeason:!!s.noSeason,creator:s.ref.creator||'',h:hue(s.ref),read:false,at:now})}
+ notifList.sort((x,y)=>(Date.parse(y.published)||0)-(Date.parse(x.published)||0));saveNotifs();render();
+ return count+' Test-Benachrichtigungen hinzugefügt';
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#notifPanel').hidden){closeNotifs();$('#notifBtn').focus()}});
