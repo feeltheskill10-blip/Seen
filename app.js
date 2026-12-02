@@ -107,22 +107,23 @@ function unseenFromCreator(a,creatorKey){const known=new Map(a.map(p=>[p.id,p]))
 function adoptFeedPost(id){const fp=feedPosts().find(p=>p.id===id);if(!fp)return null;try{const p=normalize({...fp,updatedAt:new Date().toISOString()});posts.push(p);return p}catch{return null}}
 
 // ── Series: detected from post titles such as "Show 9×11 & 9×12", "S02E05", "Season 1 Episode 3" ──
-// "Season 1 Episodes 1+2" counts as 1×1 and 1×2 (plural and ranges with - – & + , and und).
-const EP_RE=/\bS(\d{1,2})\s*E(\d{1,3})(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?E?(\d{1,3}))?|(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)|\bSeason\s*(\d{1,2})[\s,:-]*(?:Episodes?|Eps?\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?|\b(?:Episodes?|Ep\.?)\s*(\d{1,3})\b/gi;
+// "Season 1 Episodes 1+2" counts as 1×1 and 1×2 (plural and ranges with - – & + , and und), "Episode 1-4" as Folge 1 to 4.
+const EP_RE=/\bS(\d{1,2})\s*E(\d{1,3})(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?E?(\d{1,3}))?|(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)|\bSeason\s*(\d{1,2})[\s,:-]*(?:Episodes?|Eps?\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?|\b(?:Episodes?|Ep\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?\b/gi;
 function parseEpisodes(title){
  const t=String(title||''),matches=[...t.matchAll(EP_RE)],strong=matches.filter(m=>m[1]||m[4]||m[6]),use=strong.length?strong:matches.filter(m=>m[9]).slice(0,1);
  if(!use.length)return null;
  const eps=[];
  for(const m of use){
-  if(m[1]){const s=+m[1],e=+m[2];eps.push({s,e});if(m[3]&&+m[3]>e&&+m[3]-e<=5)for(let x=e+1;x<=+m[3];x++)eps.push({s,e:x})}
+  if(m[1]){const s=+m[1],e=+m[2];eps.push({s,e});if(m[3]&&+m[3]>e&&+m[3]-e<=12)for(let x=e+1;x<=+m[3];x++)eps.push({s,e:x})}
   else if(m[4])eps.push({s:+m[4],e:+m[5]});
-  else if(m[6]){const s=+m[6],e=+m[7];eps.push({s,e});if(m[8]&&+m[8]>e&&+m[8]-e<=5)for(let x=e+1;x<=+m[8];x++)eps.push({s,e:x})}
-  else eps.push({s:1,e:+m[9],noSeason:true});
+  else if(m[6]){const s=+m[6],e=+m[7];eps.push({s,e});if(m[8]&&+m[8]>e&&+m[8]-e<=12)for(let x=e+1;x<=+m[8];x++)eps.push({s,e:x})}
+  else{const e=+m[9];eps.push({s:1,e,noSeason:true});if(m[10]&&+m[10]>e&&+m[10]-e<=12)for(let x=e+1;x<=+m[10];x++)eps.push({s:1,e:x,noSeason:true})}
  }
  let name=t.slice(0,use[0].index);
  for(let i=0;i<4;i++)name=name.replace(/[\s\-–—:|·,#(\[]+$/,'').replace(/\b(?:full\s+)?(?:reactions?|reacts?|season|staffel)$/i,'');
  name=name.trim();
- return name.length>1?{name,eps:eps.filter(x=>x.e>0)}:null;
+ // No series name before the episode ("Episode 1-4 "The Boy In The Iceberg" …"): name '', buildSeries groups these per creator.
+ return {name:name.length>1?name:'',eps:eps.filter(x=>x.e>0)};
 }
 const epId=(s,e)=>s*1000+e;
 const epLabel=(ep,noSeason)=>noSeason?`Folge ${ep.e}`:`${ep.s}×${ep.e}`;
@@ -133,7 +134,7 @@ function buildSeries(a){
  for(const p of items.values()){
   const parsed=parseEpisodes(p.title);if(!parsed||!parsed.eps.length)continue;
   const k=seriesKeyOf(keyOf(p),parsed.name);let s=map.get(k);
-  if(!s){s={key:k,name:parsed.name,ref:p,entries:[],noSeason:true};map.set(k,s)}
+  if(!s){s={key:k,name:parsed.name,ref:p,entries:[],noSeason:true,nameless:!parsed.name};map.set(k,s)}
   if(p.seen&&!s.named){s.name=parsed.name;s.named=true}
   if(!p.isFeed&&(p.creatorAvatar||s.ref.isFeed))s.ref=p;
   s.entries.push({p,eps:parsed.eps});if(parsed.eps.some(x=>!x.noSeason))s.noSeason=false;
@@ -141,8 +142,8 @@ function buildSeries(a){
  const rank=p=>p.seen?3:p.saved?2:1,out=[];
  for(const s of map.values()){
   // One seen post with season and episode ("3×5") is enough (the series search then finds the rest); titles with
-  // only "Episode 5" need a second post, or every numbered podcast would become a series.
-  const seenPosts=s.entries.filter(x=>x.p.seen).map(x=>x.p);if(!seenPosts.length||(s.entries.length<2&&s.noSeason))continue;
+  // only "Episode 5" need a second post or several episodes in one ("Episode 1-4"), or every numbered podcast would become a series.
+  const seenPosts=s.entries.filter(x=>x.p.seen).map(x=>x.p);if(!seenPosts.length||(s.entries.length<2&&s.noSeason&&s.entries[0].eps.length<2))continue;
   const eps=new Map();
   for(const x of s.entries)for(const ep of x.eps){const id=epId(ep.s,ep.e),cur=eps.get(id);if(!cur||rank(x.p)>rank(cur.p))eps.set(id,{s:ep.s,e:ep.e,p:x.p})}
   const seenIds=[...eps.values()].filter(x=>x.p.seen).map(x=>epId(x.s,x.e)).sort((x,y)=>x-y),lastId=seenIds[seenIds.length-1],last=eps.get(lastId);
@@ -155,6 +156,10 @@ function buildSeries(a){
   // The earliest known episode isn't 1×1: older seasons probably sit further back in the creator's posts.
   const startsLate=Math.min(...eps.keys())>epId(1,1);
   const o={...s,eps,seenCount:seenIds.length,last,next,gaps,cover,jump,startsLate,lastSeenAt:Math.max(...seenPosts.map(p=>Date.parse(p.seenAt)||0))};
+  // Titles without a series name are listed under the creator's name (no poster or IMDb lookup for it);
+  // the series search then looks for "Episode", if the titles use that word, else it can't search.
+  if(o.nameless)o.name=o.ref.creator;
+  o.query=o.nameless?(s.entries.some(x=>/\bepisodes?\b/i.test(x.p.title))?'Episode':''):o.name;
   // Every episode slot per season (from the first to the last known one), so missing episodes count as open too.
   o.total=seasonList(o).reduce((n,x)=>n+x.max-x.min+1,0);out.push(o);
  }
@@ -166,17 +171,18 @@ let lastSeriesSearch='';
 const searchStatus=new Map(),searchKey=(creator,name)=>creator+'|'+String(name).toLowerCase();
 window.addEventListener('seen-search-status',e=>{const st=e.detail;if(!st?.creator)return;searchStatus.set(searchKey(st.creator,st.name),st);if(view==='series'||activeSeries)scheduleRender()});
 function searchNote(s,side=false){
- const creator=keyOf(s.ref),st=searchStatus.get(searchKey(creator,s.name)),mins=st?.at?Math.max(1,Math.round((Date.now()-st.at)/60000)):0,ago=mins<60?mins+' Min.':Math.round(mins/60)+' Std.';
+ if(!s.query)return `<span class="ep-search-text">Die Titel nennen keinen Seriennamen, darum kann nicht gezielt gesucht werden. Neue Folgen kommen über die neuesten Posts des Creators.</span>`;
+ const creator=keyOf(s.ref),st=searchStatus.get(searchKey(creator,s.query)),mins=st?.at?Math.max(1,Math.round((Date.now()-st.at)/60000)):0,ago=mins<60?mins+' Min.':Math.round(mins/60)+' Std.';
  const busy=st&&(st.state==='queued'||st.state==='running'),running=busy?`Das Skript sucht gerade auf Pawchive …${st.hits?` ${st.hits} Treffer bisher`:''}`:'';
  const text=side
   ?(!st?'Durchsucht alle Posts dieses Creators nach der Serie.':busy?running:st.state==='done'?`Zuletzt gesucht: gerade eben, ${st.hits} Treffer.`:st.state==='cached'?`Zuletzt gesucht vor ${ago}, ${st.hits} Treffer.`:`Suche fehlgeschlagen: ${st.message||'unbekannter Fehler'}.`)
   :(!st?'Die Suche auf Pawchive wird angefragt …':busy?running:st.state==='done'?`Suche abgeschlossen: ${st.hits} Treffer, die fehlenden Folgen waren nicht dabei.`:st.state==='cached'?`Letzte Suche vor ${ago} mit ${st.hits} Treffern, die fehlenden Folgen waren nicht dabei.`:`Suche fehlgeschlagen: ${st.message||'unbekannter Fehler'}.`);
- return `<span class="ep-search-text">${esc(text)}</span>${busy?'':`<button class="row-refresh" data-search-force data-creator="${esc(creator)}" data-name="${esc(s.name)}">${icon('search')}<span>${side?'Weitere Folgen suchen':'Jetzt neu suchen'}</span></button>`}`;
+ return `<span class="ep-search-text">${esc(text)}</span>${busy?'':`<button class="row-refresh" data-search-force data-creator="${esc(creator)}" data-name="${esc(s.query)}">${icon('search')}<span>${side?'Weitere Folgen suchen':'Jetzt neu suchen'}</span></button>`}`;
 }
 function requestSeriesSearch(series){
  if(demoMode)return;
  // Finished series need no search for a "next" episode that doesn't exist.
- const queries=series.filter(s=>(!s.next.p||s.jump||s.startsLate||s.gaps.some(g=>!g.p))&&!seriesComplete(s)).map(s=>({creator:keyOf(s.ref),name:s.name})),signature=JSON.stringify(queries);
+ const queries=series.filter(s=>(!s.next.p||s.jump||s.startsLate||s.gaps.some(g=>!g.p))&&!seriesComplete(s)&&s.query).map(s=>({creator:keyOf(s.ref),name:s.query})),signature=JSON.stringify(queries);
  if(!queries.length||signature===lastSeriesSearch)return;
  lastSeriesSearch=signature;window.dispatchEvent(new CustomEvent('seen-series-search',{detail:queries}));
 }
@@ -202,7 +208,7 @@ window.addEventListener('seen-posters',e=>{
 function seriesCover(s){
  const k=posterKey(s.name),data=imgCache.get('poster:'+k),orig=esc('poster:'+k);
  const fallback=`<span class="tile-initial">${esc(s.name.slice(0,2).toUpperCase())}</span>${image(s.cover)}`;
- if(posterState[k]==='none')return fallback;
+ if(s.nameless||posterState[k]==='none')return fallback;
  // Portrait poster on top of the thumbnail fallback; stays hidden until the image has arrived.
  return `${fallback}<img class="poster-full" data-orig="${orig}" alt="" decoding="async"${data?` src="${data}"`:' hidden'}>`;
 }
@@ -360,9 +366,9 @@ function seriesDetail(s){
    const ep=s.eps.get(epId(sn,e));
    if(!ep){rows+=`<div class="ep-missing"><span class="ep-num" aria-hidden="true">${String(e).padStart(2,'0')}</span><span class="ep-code">${epLabel({s:sn,e},s.noSeason)}</span>Nicht gesehen und auf Pawchive nicht gefunden</div>`;continue}
    if(done.has(ep.p.id))continue;done.add(ep.p.id);
-   if(ep.p.id!==target.id){rows+=episodeRow(ep.p,e,s.noSeason,s.name);if(s.jump&&ep.p.id===s.last.p.id)rows+=`<div class="ep-missing ep-search"><span class="ep-code">ab ${epLabel({s:s.last.s,e:s.last.e+1},s.noSeason)}</span><span>Die Folgen bis ${nextLabel} fehlen noch. ${searchNote(s)}</span></div>`;continue}
+   if(ep.p.id!==target.id){rows+=episodeRow(ep.p,e,s.noSeason,s.nameless?'':s.name);if(s.jump&&ep.p.id===s.last.p.id)rows+=`<div class="ep-missing ep-search"><span class="ep-code">ab ${epLabel({s:s.last.s,e:s.last.e+1},s.noSeason)}</span><span>Die Folgen bis ${nextLabel} fehlen noch. ${searchNote(s)}</span></div>`;continue}
    const finale=seriesComplete(s);
-   rows+=`<div class="ep-current${finale?' is-finale':''}" id="series-current"><span class="ep-current-label">${icon(s.next.p?'play':'check')}${s.next.p?'Als Nächstes · '+nextLabel:(finale?'Finale · ':'Zuletzt gesehen · ')+epLabel(s.last,s.noSeason)}</span>${episodeRow(ep.p,e,s.noSeason,s.name)}</div>`;
+   rows+=`<div class="ep-current${finale?' is-finale':''}" id="series-current"><span class="ep-current-label">${icon(s.next.p?'play':'check')}${s.next.p?'Als Nächstes · '+nextLabel:(finale?'Finale · ':'Zuletzt gesehen · ')+epLabel(s.last,s.noSeason)}</span>${episodeRow(ep.p,e,s.noSeason,s.nameless?'':s.name)}</div>`;
    if(!s.next.p&&!finale)rows+=`<div class="ep-missing ep-search"><span class="ep-code">${nextLabel}</span><span>Noch nicht auf Pawchive gefunden. ${searchNote(s)}</span></div>`;
   }
   const count=x.max-x.min+1,state=x.seen>=count?'done':sn===(s.next.p?s.next:s.last).s||x.seen?'active':'todo';
@@ -439,7 +445,7 @@ function renderHero(a,series=[]){
   const dots=heroCount>1?`<div class="hero-picker" role="tablist" aria-label="Serien im Kopfbereich">${list.map(pick).join('')}</div>`:'';
   // Only a real title next to the code ("10×9 The Holiday Summation"), never "Folge 9" again.
   const title=episodeTitle(p,cont.name,'');
-  const html=`<div class="hero-backdrop" style="--h:${hue(cont.ref)}">${wide?`<img class="hero-wide" src="${esc(wide)}" alt="" decoding="async">`:image(p,'thumbnail','hero-bg')}</div><div class="hero-inner"><div class="hero-copy"><span class="kicker"><span class="live-dot"></span>Als Nächstes · ${esc(code)}</span><h1>${esc(cont.name)}</h1><p class="hero-lead">${title?esc(title)+' · ':''}Zuletzt gesehen ${esc(postEpisodes(cont.last.p,cont.noSeason)||epLabel(cont.last,cont.noSeason))} am ${date(cont.last.p.seenAt)}</p><div class="hero-creator">${avatar(cont.ref)}<a href="${creatorLink(cont.ref)}">${esc(cont.ref.creator)}</a><span class="service">${esc(cont.ref.service)}</span></div><div class="hero-actions">${p.url?`<a class="btn btn-light" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Ansehen</a>`:''}<button class="btn btn-ghost" data-action="seen" data-id="${esc(p.id)}">${icon('check')}Gesehen</button><a class="btn btn-ghost" href="#serie/${encodeURIComponent(cont.key)}">Zur Serie</a></div>${chips}${dots}</div><${p.url?`a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cont.name)} ${esc(code)} ansehen"`:'div'} class="hero-poster" style="--h:${hue(cont.ref)}"><span class="tile-initial">${esc(initials(p))}</span>${episodeArt(cont.name)}${image(p,'thumbnail','hero-image')}<span class="hero-play" aria-hidden="true">${icon('play')}</span><span class="hero-ep"><b>${esc(code)}</b>${title?`<span>${esc(title)}</span>`:''}</span></${p.url?'a':'div'}></div>`;
+  const html=`<div class="hero-backdrop" style="--h:${hue(cont.ref)}">${wide?`<img class="hero-wide" src="${esc(wide)}" alt="" decoding="async">`:image(p,'thumbnail','hero-bg')}</div><div class="hero-inner"><div class="hero-copy"><span class="kicker"><span class="live-dot"></span>Als Nächstes · ${esc(code)}</span><h1>${esc(cont.name)}</h1><p class="hero-lead">${title?esc(title)+' · ':''}Zuletzt gesehen ${esc(postEpisodes(cont.last.p,cont.noSeason)||epLabel(cont.last,cont.noSeason))} am ${date(cont.last.p.seenAt)}</p><div class="hero-creator">${avatar(cont.ref)}<a href="${creatorLink(cont.ref)}">${esc(cont.ref.creator)}</a><span class="service">${esc(cont.ref.service)}</span></div><div class="hero-actions">${p.url?`<a class="btn btn-light" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Ansehen</a>`:''}<button class="btn btn-ghost" data-action="seen" data-id="${esc(p.id)}">${icon('check')}Gesehen</button><a class="btn btn-ghost" href="#serie/${encodeURIComponent(cont.key)}">Zur Serie</a></div>${chips}${dots}</div><${p.url?`a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(cont.name)} ${esc(code)} ansehen"`:'div'} class="hero-poster" style="--h:${hue(cont.ref)}"><span class="tile-initial">${esc(initials(p))}</span>${episodeArt(cont.nameless?'':cont.name)}${image(p,'thumbnail','hero-image')}<span class="hero-play" aria-hidden="true">${icon('play')}</span><span class="hero-ep"><b>${esc(code)}</b>${title?`<span>${esc(title)}</span>`:''}</span></${p.url?'a':'div'}></div>`;
   // Rebuild only when something changed: frequent data refreshes would otherwise restart the dash and animations.
   if(html!==lastHeroHtml){lastHeroHtml=html;hero.className='hero'+(wide?' has-wide':'');hero.innerHTML=html;syncHeroBar(true)}else syncHeroBar();
   return;
@@ -487,11 +493,11 @@ const config={series:['Deine Serien','Serien','Automatisch aus den Post-Titeln e
 function render(){
  clearTimeout(renderTimer);
  const a=data(),home=view==='all'&&!activeCreator&&!activeSeries,series=buildSeries(a);
- seriesByPost=new Map();seriesOfPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.name);seriesOfPost.set(ep.p.id,s)}
+ seriesByPost=new Map();seriesOfPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.nameless?'':s.name);seriesOfPost.set(ep.p.id,s)}
  updateNotifs(series);
- requestSeriesSearch(series);requestPosters(series);
+ requestSeriesSearch(series);requestPosters(series.filter(s=>!s.nameless));
  // IMDb links on the series page, and the "finished" state for every series card.
- for(const s of series)requestImdb(s.name);
+ for(const s of series)if(!s.nameless)requestImdb(s.name);
  $('#navCount').textContent=a.filter(p=>p.seen).length;$('#savedCount').textContent=a.filter(p=>p.saved).length;$('#seriesCount').textContent=series.length;
  $('#demoBanner').hidden=!demoMode;$('#demo').hidden=demoMode;
  $('#home').hidden=!home;$('#browse').hidden=home;
@@ -596,7 +602,7 @@ if(PROXY_ONLY){$('#backup').hidden=true;$('#backupSetup').hidden=true}
 $('#backup').onclick=()=>{const blob=new Blob([backupJSON()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=demoMode?'seen-demo.json':'seen-backup.json';a.click();backupDone();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#addForm').onsubmit=e=>{e.preventDefault();if(demoMode){toast('Bitte zuerst die Demo schließen.');return}const f=new FormData(e.target),info=urlInfo(f.get('url'));if(!info){toast('Bitte eine gültige Pawchive-Post-URL verwenden.');return}const old=posts.find(p=>p.id===info.id),p={...old,...info,title:f.get('title').trim()||`Post ${info.postId}`,creator:f.get('creator').trim()||`Creator ${info.creatorId}`,seen:f.has('seen'),saved:!f.has('seen'),updatedAt:new Date().toISOString(),seenAt:f.has('seen')?new Date().toISOString():null};posts=posts.filter(x=>x.id!==p.id).concat(p);save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}));e.target.reset();$('#add').close();render();toast('Post gespeichert')};
 
-let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.6',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
+let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.7',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
 // Script update: the connected script's version (sent on READY) against the one published next to this dashboard.
 let connectedVersion='';
 const olderVersion=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);return false};

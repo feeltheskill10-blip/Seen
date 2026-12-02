@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.6
+// @version      2.19.7
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -600,7 +600,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.6');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.7');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -612,7 +612,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.6'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.7'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -864,21 +864,22 @@ ${due?`<div class="backup" role="status"><span>${due} Deine Sammlung liegt nur i
 
 // ── Episode navigation on post pages ──────────────────
 // Same title parsing as the dashboard (app.js parseEpisodes): keep both in step.
-const EP_RE=/\bS(\d{1,2})\s*E(\d{1,3})(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?E?(\d{1,3}))?|(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)|\bSeason\s*(\d{1,2})[\s,:-]*(?:Episodes?|Eps?\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?|\b(?:Episodes?|Ep\.?)\s*(\d{1,3})\b/gi;
+const EP_RE=/\bS(\d{1,2})\s*E(\d{1,3})(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?E?(\d{1,3}))?|(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)|\bSeason\s*(\d{1,2})[\s,:-]*(?:Episodes?|Eps?\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?|\b(?:Episodes?|Ep\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?\b/gi;
 function parseEpisodes(title){
  const t=String(title||''),matches=[...t.matchAll(EP_RE)],strong=matches.filter(m=>m[1]||m[4]||m[6]),use=strong.length?strong:matches.filter(m=>m[9]).slice(0,1);
  if(!use.length)return null;
  const eps=[];
  for(const m of use){
-  if(m[1]){const s=+m[1],e=+m[2];eps.push({s,e});if(m[3]&&+m[3]>e&&+m[3]-e<=5)for(let x=e+1;x<=+m[3];x++)eps.push({s,e:x})}
+  if(m[1]){const s=+m[1],e=+m[2];eps.push({s,e});if(m[3]&&+m[3]>e&&+m[3]-e<=12)for(let x=e+1;x<=+m[3];x++)eps.push({s,e:x})}
   else if(m[4])eps.push({s:+m[4],e:+m[5]});
-  else if(m[6]){const s=+m[6],e=+m[7];eps.push({s,e});if(m[8]&&+m[8]>e&&+m[8]-e<=5)for(let x=e+1;x<=+m[8];x++)eps.push({s,e:x})}
-  else eps.push({s:1,e:+m[9],noSeason:true});
+  else if(m[6]){const s=+m[6],e=+m[7];eps.push({s,e});if(m[8]&&+m[8]>e&&+m[8]-e<=12)for(let x=e+1;x<=+m[8];x++)eps.push({s,e:x})}
+  else{const e=+m[9];eps.push({s:1,e,noSeason:true});if(m[10]&&+m[10]>e&&+m[10]-e<=12)for(let x=e+1;x<=+m[10];x++)eps.push({s:1,e:x,noSeason:true})}
  }
  let name=t.slice(0,use[0].index);
  for(let i=0;i<4;i++)name=name.replace(/[\s\-–—:|·,#(\[]+$/,'').replace(/\b(?:full\s+)?(?:reactions?|reacts?|season|staffel)$/i,'');
  name=name.trim();
- return name.length>1?{name,eps:eps.filter(x=>x.e>0)}:null;
+ // No series name before the episode ("Episode 1-4 …"): name '', so all such posts of one creator count as one series.
+ return {name:name.length>1?name:'',eps:eps.filter(x=>x.e>0)};
 }
 const epNum=ep=>ep.s*1000+ep.e,epCode=ep=>ep.noSeason?`Folge ${ep.e}`:`${ep.s}×${ep.e}`,seriesNorm=n=>n.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'');
 const escHtml=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -933,8 +934,8 @@ function episodeNav(k){
  }
  if(host.previousElementSibling!==anchor)anchor.after(host);
  host.dataset.sig=signature;host.style.setProperty('--seen',getComputedStyle(document.documentElement).getPropertyValue('--paw-seen-color')||'#5ee08f');
- const codes=x=>escHtml(x.eps.map(epCode).join(' & ')),search=`https://pawchive.pw/${info.service}/user/${info.creatorId}?q=${encodeURIComponent(info.name)}`;
- host.shadowRoot.innerHTML=`<style>${navCss}</style><nav class="nav" aria-label="Folgen: ${escHtml(info.name)}">
+ const codes=x=>escHtml(x.eps.map(epCode).join(' & ')),search=`https://pawchive.pw/${info.service}/user/${info.creatorId}?q=${encodeURIComponent(info.name||'Episode')}`;
+ host.shadowRoot.innerHTML=`<style>${navCss}</style><nav class="nav" aria-label="Folgen${info.name?': '+escHtml(info.name):''}">
 ${info.prev?`<a class="btn" href="${postUrl(info,info.prev)}" title="Vorherige Folge">◀ ${codes(info.prev)}</a>`:''}
 ${info.next?`<a class="btn next" href="${postUrl(info,info.next)}" title="Nächste Folge (Taste N) · Taste G markiert als gesehen">Nächste: ${codes(info.next)} ▶</a>`:`<a class="btn missing" href="${search}" title="Auf Pawchive nach der Serie suchen">${escHtml(epCode(info.want))} noch nicht gefunden · Suchen</a>`}</nav>`;
 }
