@@ -666,7 +666,7 @@ function drawNotifs(){
  const n=notifList.length;
  const html=`<div class="notif-head"><span>Neue Folgen</span>${n>1?notifClear():''}</div>`+(n?notifList.slice(0,NOTIF_POP).map(x=>notifRow(x,false)).join('')
   :`<p class="notif-empty">Keine neuen Folgen. ${NOTIF_EMPTY}</p>`)
-  +`<a class="notif-all" href="#benachrichtigungen">Alle anzeigen${n?` (${n})`:''}${icon('arrow')}</a>`;
+  +`<a class="notif-all" href="#benachrichtigungen">Alle anzeigen${icon('arrow')}</a>`;
  if(html!==notifHtml){notifHtml=html;$('#notifPanel').innerHTML=html}
 }
 // History page (#benachrichtigungen): the same entries as the bell, all of them.
