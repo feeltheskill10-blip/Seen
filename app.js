@@ -660,13 +660,13 @@ function notifRow(x,page){
  return `<div class="notif-item${isNew?' is-new':''}"><a class="notif-link" href="#serie/${encodeURIComponent(x.key)}"><span class="notif-thumb" style="--h:${Number(x.h)||0}">${image(x)}</span><span class="notif-text"><b>${isNew?'<i class="notif-dot" title="Neu"></i>':''}${esc(label)}</b><small>${esc(x.creator)} · ${esc(date(x.published))}</small></span></a>${open}<button class="notif-del" data-notif-del="${esc(x.id)}" title="Benachrichtigung löschen" aria-label="Benachrichtigung löschen: ${esc(label)}">${icon('trash')}</button></div>`;
 }
 function notifClear(){return `<button class="notif-clear" data-notif-clear title="Alle Benachrichtigungen löschen">${icon('trash')}Alle löschen</button>`}
-// The list shows the newest NOTIF_POP entries; from one more on, a link leads to the history page with all of them.
+// The list shows the newest NOTIF_POP entries; the link to the history page is always there, whatever the count.
 // Rebuilt only when its content changed, so frequent data refreshes keep the list's scroll position and images.
 function drawNotifs(){
  const n=notifList.length;
  const html=`<div class="notif-head"><span>Neue Folgen</span>${n>1?notifClear():''}</div>`+(n?notifList.slice(0,NOTIF_POP).map(x=>notifRow(x,false)).join('')
-  +(n>NOTIF_POP?`<a class="notif-all" href="#benachrichtigungen">Alle anzeigen (${n})${icon('arrow')}</a>`:'')
-  :`<p class="notif-empty">Keine neuen Folgen. ${NOTIF_EMPTY}</p>`);
+  :`<p class="notif-empty">Keine neuen Folgen. ${NOTIF_EMPTY}</p>`)
+  +`<a class="notif-all" href="#benachrichtigungen">Alle anzeigen${n?` (${n})`:''}${icon('arrow')}</a>`;
  if(html!==notifHtml){notifHtml=html;$('#notifPanel').innerHTML=html}
 }
 // History page (#benachrichtigungen): the same entries as the bell, all of them.
