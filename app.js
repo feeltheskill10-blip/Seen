@@ -339,7 +339,7 @@ function episodeRow(p,num,noSeason,seriesName=''){
 function seasonList(s){const seasons=new Map();for(const ep of s.eps.values()){if(!seasons.has(ep.s))seasons.set(ep.s,{eps:[],seen:0});const x=seasons.get(ep.s);x.eps.push(ep.e);if(ep.p.seen)x.seen++}return [...seasons].sort((a,b)=>a[0]-b[0]).map(([sn,x])=>({sn,min:Math.min(...x.eps),max:Math.max(...x.eps),seen:x.seen}))}
 // Sticky side panel: cover, next episode, progress per season, gaps.
 function seriesSide(s){
- const nextLabel=epLabel(s.next,s.noSeason),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
+ const nextLabel=(s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
  const complete=seriesComplete(s);
  const cta=complete?`<div class="side-next is-complete"><span class="eyebrow">Geschafft</span><strong>Komplett gesehen</strong><p>Alle ${total} Folgen bis zum Finale ${esc(epLabel(s.last,s.noSeason))}.</p><button class="side-link" data-jump-current>Zum Finale ↓</button></div>`
   :s.next.p?`<div class="side-next"><span class="eyebrow">Als Nächstes</span><strong>${esc(nextLabel)}</strong><div class="side-actions">${s.next.p.url?`<a class="btn btn-light" href="${esc(s.next.p.url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Ansehen</a>`:''}<button class="btn btn-ghost" data-action="seen" data-id="${esc(s.next.p.id)}">${icon('check')}Gesehen</button></div><button class="side-link" data-jump-current>Zur Folge in der Liste ↓</button></div>`
@@ -354,7 +354,7 @@ ${complete?'':`<div class="side-block side-search"><span class="eyebrow">Folgen 
 }
 function seriesDetail(s){
  // Chronological (season 1 first). The current spot is the next unwatched episode, or your last one if the next is not on Pawchive yet.
- const target=s.next.p||s.last.p,nextLabel=epLabel(s.next,s.noSeason);
+ const target=s.next.p||s.last.p,nextLabel=(s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason);
  let main='';const done=new Set();
  for(const x of seasonList(s)){
   const sn=x.sn;let rows='';
