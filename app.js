@@ -109,22 +109,28 @@ function unseenFromCreator(a,creatorKey){const known=new Map(a.map(p=>[p.id,p]))
 function adoptFeedPost(id){const fp=feedPosts().find(p=>p.id===id);if(!fp)return null;try{const p=normalize({...fp,updatedAt:new Date().toISOString()});posts.push(p);return p}catch{return null}}
 
 // ── Series: detected from post titles such as "Show 9×11 & 9×12", "S02E05", "Season 1 Episode 3" ──
-// "Season 1 Episodes 1+2" counts as 1×1 and 1×2 (plural and ranges with - – & + , and und).
-const EP_RE=/\bS(\d{1,2})\s*E(\d{1,3})(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?E?(\d{1,3}))?|(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)|\bSeason\s*(\d{1,2})[\s,:-]*(?:Episodes?|Eps?\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?|\b(?:Episodes?|Ep\.?)\s*(\d{1,3})\b/gi;
+// Title forms with a season. Groups: 1 season, 2 episode, 3/4 last episode of a range (more than 5 apart is ignored).
+// "S02E05", "S2 Ep5", "S02 EP05", "S2 Episode 5", ranges "S02E05-E06", "S02E05 & S02E06";
+// "9x11", "9x11-12", "1x01 - 1x03" (a bare number after "-" only right behind the code, so "2x01 - 5 Things" stays one episode);
+// "Season 1 Episode 3", "Season 2, Ep. 5", "Staffel 2 Folge 5", ranges "Season 1 Episodes 9-10", "Staffel 2 Folgen 5 und 6".
+const EP_FORMS=[
+ /\bS(\d{1,2})\s*(?:Episode|Ep\.?|E)\s*(\d{1,3})(?!\d)(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?(?:Episode|Ep\.?|E)?\s*(\d{1,3})(?!\d))?/gi,
+ /(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)(?:[-–](\d{1,3})(?![\d×x])|\s*[-–]\s*\d{1,2}\s*[x×]\s*(\d{1,3})(?!\d))?/gi,
+ /\b(?:Season|Staffel)\s*(\d{1,2})[\s,:\-–]*(?:Episodes?|Eps?\.?|Folgen?)\s*(\d{1,3})(?!\d)(?:\s*(?:-|–|&|\+|,|and|und|bis)\s*(\d{1,3})(?!\d))?/gi,
+];
+// Without a season (counted as season 1, shown as "Folge N"): "Episode 12", "Folge 12", "Ep 7+8", "Episodes 1-4". Only used when no form above matches.
+const EP_LOOSE=/\b(?:Episodes?|Ep\.?|Folgen?)\s*(\d{1,3})(?!\d)(?:\s*(?:-|–|&|\+|,|and|und|bis)\s*(\d{1,3})(?!\d))?/gi;
 function parseEpisodes(title){
- const t=String(title||''),matches=[...t.matchAll(EP_RE)],strong=matches.filter(m=>m[1]||m[4]||m[6]),use=strong.length?strong:matches.filter(m=>m[9]).slice(0,1);
+ const t=String(title||''),found=[];
+ for(const re of EP_FORMS)for(const m of t.matchAll(re))found.push({i:m.index,s:+m[1],e:+m[2],to:+(m[3]||m[4]||0)});
+ const use=found.length?found.sort((a,b)=>a.i-b.i):[...t.matchAll(EP_LOOSE)].slice(0,1).map(m=>({i:m.index,s:1,e:+m[1],to:+(m[2]||0),noSeason:true}));
  if(!use.length)return null;
- const eps=[];
- for(const m of use){
-  if(m[1]){const s=+m[1],e=+m[2];eps.push({s,e});if(m[3]&&+m[3]>e&&+m[3]-e<=5)for(let x=e+1;x<=+m[3];x++)eps.push({s,e:x})}
-  else if(m[4])eps.push({s:+m[4],e:+m[5]});
-  else if(m[6]){const s=+m[6],e=+m[7];eps.push({s,e});if(m[8]&&+m[8]>e&&+m[8]-e<=5)for(let x=e+1;x<=+m[8];x++)eps.push({s,e:x})}
-  else eps.push({s:1,e:+m[9],noSeason:true});
- }
- let name=t.slice(0,use[0].index);
- for(let i=0;i<4;i++)name=name.replace(/[\s\-–—:|·,#(\[]+$/,'').replace(/\b(?:full\s+)?(?:reactions?|reacts?|season|staffel)$/i,'');
+ const eps=[],known=new Set(),add=(s,e,noSeason)=>{if(e>0&&!known.has(s*1000+e)){known.add(s*1000+e);eps.push(noSeason?{s,e,noSeason}:{s,e})}};
+ for(const m of use){add(m.s,m.e,m.noSeason);if(m.to>m.e&&m.to-m.e<=5)for(let x=m.e+1;x<=m.to;x++)add(m.s,x,m.noSeason)}
+ let name=t.slice(0,use[0].i);
+ for(let i=0;i<4;i++)name=name.replace(/[\s\-–—:|·,#(\[]+$/,'').replace(/\b(?:full\s+)?(?:reactions?|reacts?|reaktion(?:en)?|season|staffel)$/i,'');
  name=name.trim();
- return name.length>1?{name,eps:eps.filter(x=>x.e>0)}:null;
+ return name.length>1?{name,eps}:null;
 }
 const epId=(s,e)=>s*1000+e;
 const epLabel=(ep,noSeason)=>noSeason?`Folge ${ep.e}`:`${ep.s}×${ep.e}`;
@@ -246,10 +252,11 @@ function episodeTitle(p,seriesName,fallback){
  if(fallback===undefined){const parsed=parseEpisodes(p.title);fallback=parsed?parsed.eps.map(ep=>epLabel(ep,ep.noSeason)).join(' & '):p.title}
  let t=String(p.title||'');
  if(seriesName)t=t.replace(new RegExp(seriesName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i'),' ');
- t=t.replace(EP_RE,' ')
+ for(const re of [...EP_FORMS,EP_LOOSE])t=t.replace(re,' ');
+ t=t
   .replace(/\((?:patreon|fanbox|fantia|subscribestar|gumroad|discord|boosty|afdian)\)/gi,' ')
   .replace(/\([^)]*\breacts?\b[^)]*\)/gi,' ')
-  .replace(/\b(?:full\s+)?(?:reactions?|reacts?)\b|\b(?:full|unedited|uncut|edited|first\s+time\s+watching)\b/gi,' ')
+  .replace(/\b(?:full\s+)?(?:reactions?|reacts?|reaktion(?:en)?)\b|\b(?:full|unedited|uncut|edited|first\s+time\s+watching)\b/gi,' ')
   .replace(/\(\s*[-–—:|·,&+]*\s*\)/g,' ').replace(/\s+/g,' ')
   .replace(/^[\s\-–—:|·,&#+]+|[\s\-–—:|·,&#+]+$/g,'');
  return t.length>1?t:fallback;
@@ -599,7 +606,7 @@ if(PROXY_ONLY){$('#backup').hidden=true;$('#backupSetup').hidden=true}
 $('#backup').onclick=()=>{const blob=new Blob([backupJSON()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=demoMode?'seen-demo.json':'seen-backup.json';a.click();backupDone();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#addForm').onsubmit=e=>{e.preventDefault();if(demoMode){toast('Bitte zuerst die Demo schließen.');return}const f=new FormData(e.target),info=urlInfo(f.get('url'));if(!info){toast('Bitte eine gültige Pawchive-Post-URL verwenden.');return}const old=posts.find(p=>p.id===info.id),p={...old,...info,title:f.get('title').trim()||`Post ${info.postId}`,creator:f.get('creator').trim()||`Creator ${info.creatorId}`,seen:f.has('seen'),saved:!f.has('seen'),updatedAt:new Date().toISOString(),seenAt:f.has('seen')?new Date().toISOString():null};posts=posts.filter(x=>x.id!==p.id).concat(p);save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}));e.target.reset();$('#add').close();render();toast('Post gespeichert')};
 
-let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.8',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
+let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.9',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
 // Script update: the connected script's version (sent on READY) against the one published next to this dashboard.
 let connectedVersion='';
 const olderVersion=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);return false};

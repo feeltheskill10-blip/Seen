@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.8
+// @version      2.19.9
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -600,7 +600,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.8');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.9');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -612,7 +612,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.8'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.9'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -864,21 +864,28 @@ ${due?`<div class="backup" role="status"><span>${due} Deine Sammlung liegt nur i
 
 // ── Episode navigation on post pages ──────────────────
 // Same title parsing as the dashboard (app.js parseEpisodes): keep both in step.
-const EP_RE=/\bS(\d{1,2})\s*E(\d{1,3})(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?E?(\d{1,3}))?|(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)|\bSeason\s*(\d{1,2})[\s,:-]*(?:Episodes?|Eps?\.?)\s*(\d{1,3})(?:\s*(?:-|–|&|\+|,|and|und)\s*(\d{1,3}))?|\b(?:Episodes?|Ep\.?)\s*(\d{1,3})\b/gi;
+// Title forms with a season. Groups: 1 season, 2 episode, 3/4 last episode of a range (more than 5 apart is ignored).
+// "S02E05", "S2 Ep5", "S02 EP05", "S2 Episode 5", ranges "S02E05-E06", "S02E05 & S02E06";
+// "9x11", "9x11-12", "1x01 - 1x03" (a bare number after "-" only right behind the code, so "2x01 - 5 Things" stays one episode);
+// "Season 1 Episode 3", "Season 2, Ep. 5", "Staffel 2 Folge 5", ranges "Season 1 Episodes 9-10", "Staffel 2 Folgen 5 und 6".
+const EP_FORMS=[
+ /\bS(\d{1,2})\s*(?:Episode|Ep\.?|E)\s*(\d{1,3})(?!\d)(?:\s*(?:-|–|&|\+|,)\s*(?:S\d{1,2}\s*)?(?:Episode|Ep\.?|E)?\s*(\d{1,3})(?!\d))?/gi,
+ /(?<![\w.])(\d{1,2})\s*[x×]\s*(\d{1,3})(?!\d)(?:[-–](\d{1,3})(?![\d×x])|\s*[-–]\s*\d{1,2}\s*[x×]\s*(\d{1,3})(?!\d))?/gi,
+ /\b(?:Season|Staffel)\s*(\d{1,2})[\s,:\-–]*(?:Episodes?|Eps?\.?|Folgen?)\s*(\d{1,3})(?!\d)(?:\s*(?:-|–|&|\+|,|and|und|bis)\s*(\d{1,3})(?!\d))?/gi,
+];
+// Without a season (counted as season 1, shown as "Folge N"): "Episode 12", "Folge 12", "Ep 7+8", "Episodes 1-4". Only used when no form above matches.
+const EP_LOOSE=/\b(?:Episodes?|Ep\.?|Folgen?)\s*(\d{1,3})(?!\d)(?:\s*(?:-|–|&|\+|,|and|und|bis)\s*(\d{1,3})(?!\d))?/gi;
 function parseEpisodes(title){
- const t=String(title||''),matches=[...t.matchAll(EP_RE)],strong=matches.filter(m=>m[1]||m[4]||m[6]),use=strong.length?strong:matches.filter(m=>m[9]).slice(0,1);
+ const t=String(title||''),found=[];
+ for(const re of EP_FORMS)for(const m of t.matchAll(re))found.push({i:m.index,s:+m[1],e:+m[2],to:+(m[3]||m[4]||0)});
+ const use=found.length?found.sort((a,b)=>a.i-b.i):[...t.matchAll(EP_LOOSE)].slice(0,1).map(m=>({i:m.index,s:1,e:+m[1],to:+(m[2]||0),noSeason:true}));
  if(!use.length)return null;
- const eps=[];
- for(const m of use){
-  if(m[1]){const s=+m[1],e=+m[2];eps.push({s,e});if(m[3]&&+m[3]>e&&+m[3]-e<=5)for(let x=e+1;x<=+m[3];x++)eps.push({s,e:x})}
-  else if(m[4])eps.push({s:+m[4],e:+m[5]});
-  else if(m[6]){const s=+m[6],e=+m[7];eps.push({s,e});if(m[8]&&+m[8]>e&&+m[8]-e<=5)for(let x=e+1;x<=+m[8];x++)eps.push({s,e:x})}
-  else eps.push({s:1,e:+m[9],noSeason:true});
- }
- let name=t.slice(0,use[0].index);
- for(let i=0;i<4;i++)name=name.replace(/[\s\-–—:|·,#(\[]+$/,'').replace(/\b(?:full\s+)?(?:reactions?|reacts?|season|staffel)$/i,'');
+ const eps=[],known=new Set(),add=(s,e,noSeason)=>{if(e>0&&!known.has(s*1000+e)){known.add(s*1000+e);eps.push(noSeason?{s,e,noSeason}:{s,e})}};
+ for(const m of use){add(m.s,m.e,m.noSeason);if(m.to>m.e&&m.to-m.e<=5)for(let x=m.e+1;x<=m.to;x++)add(m.s,x,m.noSeason)}
+ let name=t.slice(0,use[0].i);
+ for(let i=0;i<4;i++)name=name.replace(/[\s\-–—:|·,#(\[]+$/,'').replace(/\b(?:full\s+)?(?:reactions?|reacts?|reaktion(?:en)?|season|staffel)$/i,'');
  name=name.trim();
- return name.length>1?{name,eps:eps.filter(x=>x.e>0)}:null;
+ return name.length>1?{name,eps}:null;
 }
 const epNum=ep=>ep.s*1000+ep.e,epCode=ep=>ep.noSeason?`Folge ${ep.e}`:`${ep.s}×${ep.e}`,seriesNorm=n=>n.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'');
 const escHtml=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
