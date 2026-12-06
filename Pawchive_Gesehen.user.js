@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.9
+// @version      2.19.10
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -600,7 +600,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.9');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.10');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -612,7 +612,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.9'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.10'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -912,8 +912,11 @@ function episodeInfo(k){
    if(lo>lastNum&&(!next||lo<next.lo))next={id,lo,eps:p.eps};
    if(hi<first&&(!prev||hi>prev.hi))prev={id,hi,eps:p.eps};
   }
-  const lastEp=cur.eps.reduce((a,b)=>epNum(b)>epNum(a)?b:a);
-  info={name:cur.name,service,creatorId,prev,next,want:{...lastEp,e:lastEp.e+1}};
+  // Wanted next: ep+1, or the next season's first episode when the cached episode list (Wikidata, same rule as the
+  // dashboard's followingEp) knows this episode but no ep+1 and does know a next season.
+  const lastEp=cur.eps.reduce((a,b)=>epNum(b)>epNum(a)?b:a),l=GM_getValue('paw-imdb-v3:'+cur.name.trim().slice(0,80).toLowerCase(),null)?.eps||{};
+  const want=!lastEp.noSeason&&l[lastEp.s+'x'+lastEp.e]&&!l[lastEp.s+'x'+(lastEp.e+1)]&&l[(lastEp.s+1)+'x1']?{s:lastEp.s+1,e:1}:{...lastEp,e:lastEp.e+1};
+  info={name:cur.name,service,creatorId,prev,next,want};
  }
  navCache={k,at:Date.now(),info};return info;
 }
