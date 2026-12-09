@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.10
+// @version      2.19.11
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -531,7 +531,8 @@ if(DASHBOARDS.includes(location.origin)){
       if(typeof raw!=='string')continue;const name=raw.trim().slice(0,80),key=name.toLowerCase();
       if(name.length<2||imdbBusy.has(key))continue;
       const cached=GM_getValue(IMDB+key,null);
-      if(cached&&Date.now()-(cached.at||0)<IMDB_TTL){send('IMDB',{name,show:cached.show,eps:cached.eps,ended:!!cached.ended,final:cached.final||null,backdrop:cached.backdrop||''});continue}
+      // Entries cached before 2.19.11 have no episodes per season: fetched again.
+      if(cached&&cached.seasons&&Date.now()-(cached.at||0)<IMDB_TTL){send('IMDB',{name,show:cached.show,eps:cached.eps,ended:!!cached.ended,final:cached.final||null,seasons:cached.seasons,backdrop:cached.backdrop||''});continue}
       imdbBusy.add(key);imdbQueue.push({name,key});
     }
     runImdb();
@@ -547,10 +548,13 @@ if(DASHBOARDS.includes(location.origin)){
           const r=await tvmazeJSON('https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(q));
           for(const b of r?.results?.bindings||[]){const id=b.imdb?.value,s=parseInt(b.s?.value,10),e=parseInt(b.e?.value,10);if(/^tt\d+$/.test(id||'')&&s>0&&e>0)eps[s+'x'+e]=id}
         }catch(e){console.warn('Seen: Wikidata '+job.name,e.message)}
-        let ended=false,final=null;
+        // Episodes per season (highest regular episode number, specials left out) for every show; the final episode for ended ones.
+        let ended=false,final=null;const seasons={};
         if(found?.id)try{
           ended=found.status==='Ended';
-          if(ended){const list=await tvmazeJSON(`https://api.tvmaze.com/shows/${encodeURIComponent(found.id)}/episodes`);const last=Array.isArray(list)?list.filter(x=>x?.season>0&&x?.number>0).pop():null;if(last)final={s:last.season,e:last.number}}
+          const list=await tvmazeJSON(`https://api.tvmaze.com/shows/${encodeURIComponent(found.id)}/episodes`);
+          for(const x of Array.isArray(list)?list:[])if(Number.isInteger(x?.season)&&x.season>0&&Number.isInteger(x.number)&&x.number>0)seasons[x.season]=Math.max(seasons[x.season]||0,x.number);
+          const lastSeason=Math.max(0,...Object.keys(seasons).map(Number));if(ended&&lastSeason)final={s:lastSeason,e:seasons[lastSeason]};
         }catch(e){console.warn('Seen: TVmaze-Folgen '+job.name,e.message)}
         // Prefer backgrounds up to 1920 px wide (4K originals load slowly), then TVmaze's main pick.
         let backdrop='';
@@ -560,7 +564,7 @@ if(DASHBOARDS.includes(location.origin)){
           backdrop=safeThumbnail(bg?.resolutions.original.url||'');if(backdrop&&!/(^|\.)tvmaze\.com$/.test(new URL(backdrop).hostname))backdrop='';
         }catch(e){console.warn('Seen: TVmaze-Bilder '+job.name,e.message)}
         const full=Object.keys(eps).length>0;
-        GM_setValue(IMDB+job.key,{show,eps,ended,final,backdrop,at:full?Date.now():Date.now()-IMDB_TTL+24*60*60*1000});send('IMDB',{name:job.name,show,eps,ended,final,backdrop});
+        GM_setValue(IMDB+job.key,{show,eps,ended,final,seasons,backdrop,at:full?Date.now():Date.now()-IMDB_TTL+24*60*60*1000});send('IMDB',{name:job.name,show,eps,ended,final,seasons,backdrop});
       }catch(e){console.warn('Seen: IMDb '+job.name,e.message)}
       finally{imdbBusy.delete(job.key)}
       await new Promise(resolve=>setTimeout(resolve,400));
@@ -600,7 +604,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.10');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.11');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -612,7 +616,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.10'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.11'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -888,6 +892,16 @@ function parseEpisodes(title){
  return name.length>1?{name,eps}:null;
 }
 const epNum=ep=>ep.s*1000+ep.e,epCode=ep=>ep.noSeason?`Folge ${ep.e}`:`${ep.s}×${ep.e}`,seriesNorm=n=>n.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'');
+// The episode after ep, from a show's info d (sent by the script: TVmaze episodes per season and final episode,
+// Wikidata episode IDs). Same in app.js and the userscript: keep both in step.
+// null after the final episode of an ended show; the next season's first episode after a season's last one;
+// otherwise ep+1 (also when nothing is known about the show).
+function nextEpisode(ep,d){
+ const size=d?.seasons||{},l=d?.eps||{},f=d?.ended&&d.final;
+ if(f&&ep.s*1000+ep.e>=f.s*1000+f.e)return null;
+ const seasonEnd=size[ep.s]?ep.e>=size[ep.s]:!!(l[ep.s+'x'+ep.e]&&!l[ep.s+'x'+(ep.e+1)]);
+ return seasonEnd&&(size[ep.s+1]||l[(ep.s+1)+'x1'])?{s:ep.s+1,e:1}:{s:ep.s,e:ep.e+1};
+}
 const escHtml=v=>String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 // Every post of this creator the script knows: your collection, the creator feed and the series searches.
 function creatorPosts(service,creatorId){
@@ -912,10 +926,9 @@ function episodeInfo(k){
    if(lo>lastNum&&(!next||lo<next.lo))next={id,lo,eps:p.eps};
    if(hi<first&&(!prev||hi>prev.hi))prev={id,hi,eps:p.eps};
   }
-  // Wanted next: ep+1, or the next season's first episode when the cached episode list (Wikidata, same rule as the
-  // dashboard's followingEp) knows this episode but no ep+1 and does know a next season.
-  const lastEp=cur.eps.reduce((a,b)=>epNum(b)>epNum(a)?b:a),l=GM_getValue('paw-imdb-v3:'+cur.name.trim().slice(0,80).toLowerCase(),null)?.eps||{};
-  const want=!lastEp.noSeason&&l[lastEp.s+'x'+lastEp.e]&&!l[lastEp.s+'x'+(lastEp.e+1)]&&l[(lastEp.s+1)+'x1']?{s:lastEp.s+1,e:1}:{...lastEp,e:lastEp.e+1};
+  // Wanted next from the cached show info (episodes per season, final episode); null = this post holds the series finale.
+  const lastEp=cur.eps.reduce((a,b)=>epNum(b)>epNum(a)?b:a);
+  const want=lastEp.noSeason?{...lastEp,e:lastEp.e+1}:nextEpisode(lastEp,GM_getValue('paw-imdb-v3:'+cur.name.trim().slice(0,80).toLowerCase(),null));
   info={name:cur.name,service,creatorId,prev,next,want};
  }
  navCache={k,at:Date.now(),info};return info;
@@ -928,6 +941,7 @@ const navCss=`:host{all:initial;display:inline-block;vertical-align:middle;color
 .btn:hover{background:#ffffff12}
 .btn.next{background:var(--seen);border-color:transparent;color:#06210f}.btn.next:hover{filter:brightness(1.08)}
 .btn.missing{color:#a3a3ad;border-style:dashed}
+.btn.done{color:var(--seen);border-color:transparent;background:none}
 :focus-visible{outline:2px solid var(--seen);outline-offset:2px}`;
 // Previous / next episode, inline right after the "gesehen" button in the post's action row.
 function episodeNav(k){
@@ -946,7 +960,7 @@ function episodeNav(k){
  const codes=x=>escHtml(x.eps.map(epCode).join(' & ')),search=`https://pawchive.pw/${info.service}/user/${info.creatorId}?q=${encodeURIComponent(info.name)}`;
  host.shadowRoot.innerHTML=`<style>${navCss}</style><nav class="nav" aria-label="Folgen: ${escHtml(info.name)}">
 ${info.prev?`<a class="btn" href="${postUrl(info,info.prev)}" title="Vorherige Folge">◀ ${codes(info.prev)}</a>`:''}
-${info.next?`<a class="btn next" href="${postUrl(info,info.next)}" title="Nächste Folge (Taste N) · Taste G markiert als gesehen">Nächste: ${codes(info.next)} ▶</a>`:`<a class="btn missing" href="${search}" title="Auf Pawchive nach der Serie suchen">${escHtml(epCode(info.want))} noch nicht gefunden · Suchen</a>`}</nav>`;
+${info.next?`<a class="btn next" href="${postUrl(info,info.next)}" title="Nächste Folge (Taste N) · Taste G markiert als gesehen">Nächste: ${codes(info.next)} ▶</a>`:info.want?`<a class="btn missing" href="${search}" title="Auf Pawchive nach der Serie suchen">${escHtml(epCode(info.want))} noch nicht gefunden · Suchen</a>`:`<span class="btn done" title="Letzte Folge der Serie">Finale ✓</span>`}</nav>`;
 }
 // Shortcuts on post pages: N opens the next episode, G toggles "gesehen". Ignored while typing.
 addEventListener('keydown',e=>{

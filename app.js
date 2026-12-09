@@ -219,7 +219,7 @@ function seriesCard(s){
  const next=epLabel(s.next,s.noSeason),total=s.total,pct=total?Math.round(s.seenCount/total*100):0;
  const warn=s.jump?`Folgen vor ${next} fehlen`:s.gaps.length?`${s.gaps.length} ${s.gaps.length===1?'Lücke':'Lücken'}`:'';
  const done=seriesComplete(s);
- const label=done?`${s.name} von ${s.ref.creator}: komplett gesehen, alle ${total} Folgen`:`${s.name} von ${s.ref.creator}: ${s.seenCount} von ${total} Folgen gesehen, als Nächstes ${next}${s.next.p?'':' (noch nicht gefunden)'}${warn?', '+warn:''}`;
+ const label=done?`${s.name} von ${s.ref.creator}: komplett gesehen bis zum Finale ${epLabel(s.last,s.noSeason)}`:`${s.name} von ${s.ref.creator}: ${s.seenCount} von ${total} Folgen gesehen, als Nächstes ${next}${s.next.p?'':' (noch nicht gefunden)'}${warn?', '+warn:''}`;
  const chip=done?`<span class="cover-next cover-done">${icon('check')}Komplett gesehen</span>`:`<span class="cover-next${s.next.p?'':' is-missing'}">${icon('play')}${esc(next)}</span>`;
  return `<a class="series-card${done?' is-complete':''}" href="#serie/${encodeURIComponent(s.key)}" style="--h:${hue(s.ref)}" aria-label="${esc(label)}" title="${esc(s.name)}"><span class="series-cover">${seriesCover(s)}<span class="cover-title">${esc(s.name)}</span><span class="cover-shade"></span>${warn&&!done?`<span class="cover-warn" title="${esc(warn)}"></span>`:''}${chip}<span class="cover-progress"><i style="width:${pct}%"></i></span></span><span class="series-body"><span class="series-creator">${avatar(s.ref,'mini-avatar series-avatar')}<span>${esc(s.ref.creator)}</span></span></span></a>`;
 }
@@ -275,8 +275,8 @@ try{imdbData=JSON.parse(localStorage.getItem(IMDB_KEY)||'{}')||{}}catch{imdbData
 function requestImdb(name){
  const k=posterKey(name),old=imdbData[k];
  // Full episode lists are kept 7 days; an empty answer is asked again after a day.
- // Entries from older scripts lack the "ended" (2.18) or "backdrop" (2.19) info and are asked again.
- if(demoMode||imdbAsked.has(k)||(old&&'ended' in old&&'backdrop' in old&&Date.now()-(old.at||0)<(Object.keys(old.eps||{}).length?7:1)*864e5))return;
+ // Entries from older scripts lack the "ended" (2.18), "backdrop" (2.19) or "seasons" (2.19.11) info and are asked again.
+ if(demoMode||imdbAsked.has(k)||(old&&'ended' in old&&'backdrop' in old&&'seasons' in old&&Date.now()-(old.at||0)<(Object.keys(old.eps||{}).length?7:1)*864e5))return;
  // Sent after startup: the first render runs before sync.js listens, so a direct event would be lost.
  imdbAsked.add(k);const ask=()=>window.dispatchEvent(new CustomEvent('seen-imdb-request',{detail:[name]}));
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ask,{once:true});else ask();
@@ -295,24 +295,35 @@ function imdbLinks(p,seriesName){
  return `<span class="ep-imdb">${one?link(eps[0],logo,'imdb-main'):logo+eps.map(ep=>link(ep,String(ep.e),'imdb-ep')).join('')}</span>`;
 }
 window.addEventListener('seen-imdb',e=>{
- const {name,show,eps,ended,final,backdrop}=e.detail||{};if(typeof name!=='string')return;const k=posterKey(name),wasEnded=!!imdbData[k]?.ended,hadBackdrop=!!imdbData[k]?.backdrop,hadEps=Object.keys(imdbData[k]?.eps||{}).length;
+ const {name,show,eps,ended,final,seasons,backdrop}=e.detail||{};if(typeof name!=='string')return;const k=posterKey(name),wasEnded=!!imdbData[k]?.ended,hadBackdrop=!!imdbData[k]?.backdrop,before=JSON.stringify([imdbData[k]?.eps,imdbData[k]?.seasons,imdbData[k]?.final]);
  const fin=final&&Number(final.s)>0&&Number(final.e)>0?{s:Number(final.s),e:Number(final.e)}:null;
  const wide=typeof backdrop==='string'&&/^https:\/\/([\w-]+\.)*tvmaze\.com\//.test(backdrop)?backdrop:'';
- // An older script sends no "ended"/"backdrop" at all: keep the keys out, so the series is asked again after a script update.
- imdbData[k]={show:String(show||''),eps:eps&&typeof eps==='object'?eps:{},...(typeof ended==='boolean'?{ended,final:fin}:{}),...(typeof backdrop==='string'?{backdrop:wide}:{}),at:Date.now()};
+ // Episodes per season (TVmaze): only whole positive numbers are kept.
+ const sizes=seasons&&typeof seasons==='object'?Object.fromEntries(Object.entries(seasons).filter(([sn,n])=>/^\d{1,3}$/.test(sn)&&Number.isInteger(n)&&n>0&&n<1000)):null;
+ // An older script sends no "ended"/"backdrop"/"seasons" at all: keep the keys out, so the series is asked again after a script update.
+ imdbData[k]={show:String(show||''),eps:eps&&typeof eps==='object'?eps:{},...(typeof ended==='boolean'?{ended,final:fin}:{}),...(sizes?{seasons:sizes}:{}),...(typeof backdrop==='string'?{backdrop:wide}:{}),at:Date.now()};
  if(!!wide!==hadBackdrop&&view==='all'&&!activeCreator&&!activeSeries)scheduleRender();
  try{localStorage.setItem(IMDB_KEY,JSON.stringify(imdbData))}catch{}
  for(const a of document.querySelectorAll('a[data-imdb]'))if(a.dataset.imdb===k)a.href=imdbUrl(name,a.dataset.s,a.dataset.e);
- // A new episode list can move "Als Nächstes" to the next season.
- if(!!ended!==wasEnded||Object.keys(imdbData[k].eps).length!==hadEps)scheduleRender();
+ // New episode lists or a new final episode can change "Als Nächstes" and "komplett".
+ if(!!ended!==wasEnded||JSON.stringify([imdbData[k].eps,imdbData[k].seasons,imdbData[k].final])!==before)scheduleRender();
 });
-// The episode after ep: ep+1, or the next season's first episode when the episode list (Wikidata via the script)
-// knows ep but no ep+1 and does know a next season. Without that list it stays ep+1.
-function followingEp(name,ep,noSeason){const l=imdbData[posterKey(name)]?.eps||{};return !noSeason&&l[ep.s+'x'+ep.e]&&!l[ep.s+'x'+(ep.e+1)]&&l[(ep.s+1)+'x1']?{s:ep.s+1,e:1}:{s:ep.s,e:ep.e+1}}
-// A series counts as finished when TVmaze says the show ended and you have seen everything up to its final episode.
+// The episode after ep, from a show's info d (sent by the script: TVmaze episodes per season and final episode,
+// Wikidata episode IDs). Same in app.js and the userscript: keep both in step.
+// null after the final episode of an ended show; the next season's first episode after a season's last one;
+// otherwise ep+1 (also when nothing is known about the show).
+function nextEpisode(ep,d){
+ const size=d?.seasons||{},l=d?.eps||{},f=d?.ended&&d.final;
+ if(f&&ep.s*1000+ep.e>=f.s*1000+f.e)return null;
+ const seasonEnd=size[ep.s]?ep.e>=size[ep.s]:!!(l[ep.s+'x'+ep.e]&&!l[ep.s+'x'+(ep.e+1)]);
+ return seasonEnd&&(size[ep.s+1]||l[(ep.s+1)+'x1'])?{s:ep.s+1,e:1}:{s:ep.s,e:ep.e+1};
+}
+// Series without seasons ("Folge 14") just count up.
+function followingEp(name,ep,noSeason){return (!noSeason&&nextEpisode(ep,imdbData[posterKey(name)]))||{s:ep.s,e:ep.e+1}}
+// A series counts as finished when TVmaze says the show ended and you have seen its final episode (gaps before it don't matter).
 function seriesComplete(s){
  const d=imdbData[posterKey(s.name)];
- return !s.noSeason&&!!d?.ended&&!!d.final&&s.seenCount>=s.total&&!s.gaps.length&&epId(s.last.s,s.last.e)>=epId(d.final.s,d.final.e);
+ return !s.noSeason&&!!d?.ended&&!!d.final&&epId(s.last.s,s.last.e)>=epId(d.final.s,d.final.e);
 }
 // Junk thumbnails (tiny, nearly colourless like a white blob, or black) are hidden so the poster art shows instead.
 // "Black" means really black (measured 0.000): dark but real movie thumbnails sit around 0.05-0.06 and must stay.
@@ -352,7 +363,7 @@ function seasonList(s){const seasons=new Map();for(const ep of s.eps.values()){i
 function seriesSide(s){
  const nextLabel=(s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
  const complete=seriesComplete(s);
- const cta=complete?`<div class="side-next is-complete"><span class="eyebrow">Geschafft</span><strong>Komplett gesehen</strong><p>Alle ${total} Folgen bis zum Finale ${esc(epLabel(s.last,s.noSeason))}.</p><button class="side-link" data-jump-current>Zum Finale ↓</button></div>`
+ const cta=complete?`<div class="side-next is-complete"><span class="eyebrow">Geschafft</span><strong>Komplett gesehen</strong><p>Finale ${esc(epLabel(s.last,s.noSeason))} gesehen.${open>0?` ${open} ${open===1?"Folge davor ist":"Folgen davor sind"} noch offen.`:""}</p><button class="side-link" data-jump-current>Zum Finale ↓</button></div>`
   :s.next.p?`<div class="side-next"><span class="eyebrow">Als Nächstes</span><strong>${esc(nextLabel)}</strong><div class="side-actions">${s.next.p.url?`<a class="btn btn-light" href="${esc(s.next.p.url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Ansehen</a>`:''}<button class="btn btn-ghost" data-action="seen" data-id="${esc(s.next.p.id)}">${icon('check')}Gesehen</button></div><button class="side-link" data-jump-current>Zur Folge in der Liste ↓</button></div>`
   :`<div class="side-next is-missing"><span class="eyebrow">Als Nächstes</span><strong>${esc(nextLabel)}</strong><p>Noch nicht auf Pawchive gefunden.</p><button class="side-link" data-jump-current>Zur letzten Folge ↓</button></div>`;
  return `<aside class="series-side" aria-label="Serienübersicht"><div class="side-head"><div class="side-poster" style="--h:${hue(s.ref)}">${seriesCover(s)}</div><div class="side-title"><span class="eyebrow">Serie</span><strong>${esc(s.name)}</strong><span>${esc(s.ref.creator)}</span></div></div>
@@ -610,7 +621,7 @@ if(PROXY_ONLY){$('#backup').hidden=true;$('#backupSetup').hidden=true}
 $('#backup').onclick=()=>{const blob=new Blob([backupJSON()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=demoMode?'seen-demo.json':'seen-backup.json';a.click();backupDone();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#addForm').onsubmit=e=>{e.preventDefault();if(demoMode){toast('Bitte zuerst die Demo schließen.');return}const f=new FormData(e.target),info=urlInfo(f.get('url'));if(!info){toast('Bitte eine gültige Pawchive-Post-URL verwenden.');return}const old=posts.find(p=>p.id===info.id),p={...old,...info,title:f.get('title').trim()||`Post ${info.postId}`,creator:f.get('creator').trim()||`Creator ${info.creatorId}`,seen:f.has('seen'),saved:!f.has('seen'),updatedAt:new Date().toISOString(),seenAt:f.has('seen')?new Date().toISOString():null};posts=posts.filter(x=>x.id!==p.id).concat(p);save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}));e.target.reset();$('#add').close();render();toast('Post gespeichert')};
 
-let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.10',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
+let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.11',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
 // Script update: the connected script's version (sent on READY) against the one published next to this dashboard.
 let connectedVersion='';
 const olderVersion=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);return false};
