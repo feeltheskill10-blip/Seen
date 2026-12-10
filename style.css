@@ -417,6 +417,7 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 .side-seasons{display:grid;gap:.15rem}
 .side-season{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:5.4rem minmax(0,1fr) 3rem;align-items:center;gap:.6rem;padding:.4rem .5rem;border-radius:8px;font-size:.82rem;color:var(--muted)}
 .side-season:hover{background:#ffffff0a;color:var(--text)}
+.side-season:disabled{cursor:default;opacity:.55;background:none}
 .side-season:focus-visible{outline:2px solid var(--seen);outline-offset:1px}
 .side-season .side-season-bar{height:4px}
 .side-season b{text-align:right;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}

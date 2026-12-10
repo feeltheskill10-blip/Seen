@@ -164,7 +164,7 @@ function buildSeries(a){
   const startsLate=Math.min(...eps.keys())>epId(1,1);
   const o={...s,eps,seenCount:seenIds.length,last,next,gaps,cover,jump,startsLate,lastSeenAt:Math.max(...seenPosts.map(p=>Date.parse(p.seenAt)||0))};
   // Every episode slot per season (from the first to the last known one), so missing episodes count as open too.
-  o.total=seasonList(o).reduce((n,x)=>n+x.max-x.min+1,0);out.push(o);
+  o.total=seasonList(o).reduce((n,x)=>n+x.count,0);out.push(o);
  }
  return out.sort((x,y)=>y.lastSeenAt-x.lastSeenAt);
 }
@@ -360,7 +360,14 @@ function episodeRow(p,num,noSeason,seriesName=''){
 <div class="ep-actions"><button class="${p.seen?'on':''}" data-action="seen" data-id="${esc(p.id)}" aria-label="${p.seen?'Als ungesehen markieren':'Als gesehen markieren'}: ${esc(p.title)}">${icon(p.seen?'check':'eye')}${p.seen?'Gesehen':'Gesehen markieren'}</button>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Öffnen${icon('arrow')}</a>`:''}<button class="ep-save" data-action="saved" data-id="${esc(p.id)}" title="${label}" aria-label="${label}: ${esc(p.title)}" aria-pressed="${p.saved}">${icon('bookmark')}</button>${multi?'':imdb}</div>${multi?`<div class="ep-actions ep-imdb-row">${imdb}</div>`:''}</div>
 <p class="ep-desc" data-desc-for="${esc(p.id)}" role="button" tabindex="0" aria-expanded="false" title="Klicken zum Auf- oder Zuklappen"${descs[p.id]?'':' hidden'}>${esc(descs[p.id]||'')}</p></article>`;
 }
-function seasonList(s){const seasons=new Map();for(const ep of s.eps.values()){if(!seasons.has(ep.s))seasons.set(ep.s,{eps:[],seen:0});const x=seasons.get(ep.s);x.eps.push(ep.e);if(ep.p.seen)x.seen++}return [...seasons].sort((a,b)=>a[0]-b[0]).map(([sn,x])=>({sn,min:Math.min(...x.eps),max:Math.max(...x.eps),seen:x.seen}))}
+// Seasons of a series. count = episodes in the season: the real number from TVmaze when the show is known (then every
+// season is listed, also those without a post on Pawchive), else the known range on Pawchive. min/max = known episodes.
+function seasonList(s){
+ const seasons=new Map(),size=s.noSeason?{}:imdbData[posterKey(s.name)]?.seasons||{};
+ for(const ep of s.eps.values()){if(!seasons.has(ep.s))seasons.set(ep.s,{eps:[],seen:0});const x=seasons.get(ep.s);x.eps.push(ep.e);if(ep.p.seen)x.seen++}
+ for(const sn of Object.keys(size))if(!seasons.has(+sn))seasons.set(+sn,{eps:[],seen:0});
+ return [...seasons].sort((a,b)=>a[0]-b[0]).map(([sn,x])=>{const known=x.eps.length>0,min=known?Math.min(...x.eps):0,max=known?Math.max(...x.eps):0;return {sn,min,max,seen:x.seen,known,count:size[sn]?Math.max(size[sn],max):max-min+1}});
+}
 // Sticky side panel: cover, next episode, progress per season, gaps.
 function seriesSide(s){
  const nextLabel=nextCode(s),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
@@ -371,7 +378,7 @@ function seriesSide(s){
  return `<aside class="series-side" aria-label="Serienübersicht"><div class="side-head"><div class="side-poster" style="--h:${hue(s.ref)}">${seriesCover(s)}</div><div class="side-title"><span class="eyebrow">Serie</span><strong>${esc(s.name)}</strong><span>${esc(s.ref.creator)}</span></div></div>
 ${cta}
 <div class="side-block"><div class="side-progress-head"><span>Fortschritt</span><b>${s.seenCount} / ${total}</b></div><div class="side-bar"><i style="width:${pct}%"></i></div><div class="side-stats"><span><b>${open}</b> offen</span><span>zuletzt ${esc(epLabel(s.last,s.noSeason))}</span>${s.gaps.length?`<span class="warn"><b>${s.gaps.length}</b> ${s.gaps.length===1?'Lücke':'Lücken'}</span>`:''}</div></div>
-${seasons.length>1||!s.noSeason?`<div class="side-block"><span class="eyebrow">Staffeln</span><div class="side-seasons">${seasons.map(x=>{const count=x.max-x.min+1,w=Math.round(x.seen/count*100);return `<button class="side-season${x.seen>=count?' done':''}" data-season="${x.sn}"><span>${s.noSeason?'Folgen':'Staffel '+x.sn}</span><span class="side-season-bar"><i style="width:${w}%"></i></span><b>${x.seen}/${count}</b></button>`}).join('')}</div></div>`:''}
+${seasons.length>1||!s.noSeason?`<div class="side-block"><span class="eyebrow">Staffeln</span><div class="side-seasons">${seasons.map(x=>{const count=x.count,w=Math.round(x.seen/count*100);return `<button class="side-season${x.seen>=count?' done':''}" data-season="${x.sn}"${x.known?'':' disabled title="Noch keine Folge dieser Staffel auf Pawchive"'}><span>${s.noSeason?'Folgen':'Staffel '+x.sn}</span><span class="side-season-bar"><i style="width:${w}%"></i></span><b>${x.seen}/${count}</b></button>`}).join('')}</div></div>`:''}
 ${s.gaps.length?`<div class="side-block"><span class="eyebrow">Übersprungen</span><div class="chips">${s.gaps.slice(0,10).map(g=>`<span class="chip chip-gap">${esc(epLabel(g,s.noSeason))}</span>`).join('')}${s.gaps.length>10?`<span class="chip">+${s.gaps.length-10}</span>`:''}</div></div>`:''}
 ${complete?'':`<div class="side-block side-search"><span class="eyebrow">Folgen auf Pawchive</span>${searchNote(s,true)}</div>`}
 <a class="side-creator" href="${creatorLink(s.ref)}">${avatar(s.ref)}<span>${esc(s.ref.creator)}</span><span aria-hidden="true">↗</span></a></aside>`;
@@ -381,6 +388,7 @@ function seriesDetail(s){
  const target=s.next.p||s.last.p,nextLabel=nextCode(s);
  let main='';const done=new Set();
  for(const x of seasonList(s)){
+  if(!x.known)continue;
   const sn=x.sn;let rows='';
   for(let e=x.min;e<=x.max&&e-x.min<300;e++){
    const ep=s.eps.get(epId(sn,e));
@@ -391,7 +399,7 @@ function seriesDetail(s){
    rows+=`<div class="ep-current${finale?' is-finale':''}" id="series-current"><span class="ep-current-label">${icon(s.next.p?'play':'check')}${s.next.p?'Als Nächstes · '+nextLabel:(finale?'Finale · ':'Zuletzt gesehen · ')+epLabel(s.last,s.noSeason)}</span>${episodeRow(ep.p,e,s.noSeason,s.name)}</div>`;
    if(!s.next.p&&!finale)rows+=`<div class="ep-missing ep-search"><span class="ep-code">${nextLabel}</span><span>Noch nicht auf Pawchive gefunden. ${searchNote(s)}</span></div>`;
   }
-  const count=x.max-x.min+1,state=x.seen>=count?'done':sn===(s.next.p?s.next:s.last).s||x.seen?'active':'todo';
+  const count=x.count,state=x.seen>=count?'done':sn===(s.next.p?s.next:s.last).s||x.seen?'active':'todo';
   main+=`<section class="season" id="season-${sn}"><h2 class="season-head" data-state="${state}"><span class="season-num" aria-hidden="true">${state==='done'?'✓':s.noSeason?'#':sn}</span><span class="season-info"><span>${s.noSeason?'Folgen':'Staffel '+sn}</span><small>${x.seen} von ${count} gesehen</small><i class="season-bar"><i style="width:${Math.round(x.seen/count*100)}%"></i></i></span></h2><div class="ep-list">${rows}</div></section>`;
  }
  if(!demoMode)requestDescriptions([...done]);
