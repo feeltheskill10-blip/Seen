@@ -216,14 +216,16 @@ function seriesCover(s){
 }
 function seriesCard(s){
  // Poster first: progress bar and next episode sit on the image, the creator stands out below it.
- const next=epLabel(s.next,s.noSeason),total=s.total,pct=total?Math.round(s.seenCount/total*100):0;
- const warn=s.jump?`Folgen vor ${next} fehlen`:s.gaps.length?`${s.gaps.length} ${s.gaps.length===1?'Lücke':'Lücken'}`:'';
+ const next=nextCode(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0;
+ const warn=s.jump?`Folgen vor ${epLabel(s.next,s.noSeason)} fehlen`:s.gaps.length?`${s.gaps.length} ${s.gaps.length===1?'Lücke':'Lücken'}`:'';
  const done=seriesComplete(s);
  const label=done?`${s.name} von ${s.ref.creator}: komplett gesehen bis zum Finale ${epLabel(s.last,s.noSeason)}`:`${s.name} von ${s.ref.creator}: ${s.seenCount} von ${total} Folgen gesehen, als Nächstes ${next}${s.next.p?'':' (noch nicht gefunden)'}${warn?', '+warn:''}`;
  const chip=done?`<span class="cover-next cover-done">${icon('check')}Komplett gesehen</span>`:`<span class="cover-next${s.next.p?'':' is-missing'}">${icon('play')}${esc(next)}</span>`;
  return `<a class="series-card${done?' is-complete':''}" href="#serie/${encodeURIComponent(s.key)}" style="--h:${hue(s.ref)}" aria-label="${esc(label)}" title="${esc(s.name)}"><span class="series-cover">${seriesCover(s)}<span class="cover-title">${esc(s.name)}</span><span class="cover-shade"></span>${warn&&!done?`<span class="cover-warn" title="${esc(warn)}"></span>`:''}${chip}<span class="cover-progress"><i style="width:${pct}%"></i></span></span><span class="series-body"><span class="series-creator">${avatar(s.ref,'mini-avatar series-avatar')}<span>${esc(s.ref.creator)}</span></span></span></a>`;
 }
 // Episode codes a post covers, e.g. "4×8 & 4×9".
+// The next episode as shown everywhere: every episode of its post ("1×3 & 1×4"), or the computed code when no post is known.
+function nextCode(s){return (s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason)}
 function postEpisodes(p,noSeason){const parsed=parseEpisodes(p.title);return parsed?parsed.eps.map(ep=>epLabel(ep,noSeason)).join(' & '):''}
 // Post descriptions from Pawchive (plain text, delivered by the userscript), cached in this browser.
 const DESC_KEY='seen-desc-v1',descAsked=new Set(),descWanted=new Set();let descs={},descTimer=0;
@@ -361,7 +363,7 @@ function episodeRow(p,num,noSeason,seriesName=''){
 function seasonList(s){const seasons=new Map();for(const ep of s.eps.values()){if(!seasons.has(ep.s))seasons.set(ep.s,{eps:[],seen:0});const x=seasons.get(ep.s);x.eps.push(ep.e);if(ep.p.seen)x.seen++}return [...seasons].sort((a,b)=>a[0]-b[0]).map(([sn,x])=>({sn,min:Math.min(...x.eps),max:Math.max(...x.eps),seen:x.seen}))}
 // Sticky side panel: cover, next episode, progress per season, gaps.
 function seriesSide(s){
- const nextLabel=(s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
+ const nextLabel=nextCode(s),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
  const complete=seriesComplete(s);
  const cta=complete?`<div class="side-next is-complete"><span class="eyebrow">Geschafft</span><strong>Komplett gesehen</strong><p>Finale ${esc(epLabel(s.last,s.noSeason))} gesehen.${open>0?` ${open} ${open===1?"Folge davor ist":"Folgen davor sind"} noch offen.`:""}</p><button class="side-link" data-jump-current>Zum Finale ↓</button></div>`
   :s.next.p?`<div class="side-next"><span class="eyebrow">Als Nächstes</span><strong>${esc(nextLabel)}</strong><div class="side-actions">${s.next.p.url?`<a class="btn btn-light" href="${esc(s.next.p.url)}" target="_blank" rel="noopener noreferrer">${icon('play')}Ansehen</a>`:''}<button class="btn btn-ghost" data-action="seen" data-id="${esc(s.next.p.id)}">${icon('check')}Gesehen</button></div><button class="side-link" data-jump-current>Zur Folge in der Liste ↓</button></div>`
@@ -376,7 +378,7 @@ ${complete?'':`<div class="side-block side-search"><span class="eyebrow">Folgen 
 }
 function seriesDetail(s){
  // Chronological (season 1 first). The current spot is the next unwatched episode, or your last one if the next is not on Pawchive yet.
- const target=s.next.p||s.last.p,nextLabel=(s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason);
+ const target=s.next.p||s.last.p,nextLabel=nextCode(s);
  let main='';const done=new Set();
  for(const x of seasonList(s)){
   const sn=x.sn;let rows='';
@@ -454,7 +456,7 @@ function renderHero(a,series=[]){
  heroCount=list.length;heroIndex%=Math.max(1,heroCount);
  const cont=list[heroIndex];
  if(cont){
-  const p=cont.next.p,code=postEpisodes(p,cont.noSeason)||epLabel(cont.next,cont.noSeason);
+  const p=cont.next.p,code=nextCode(cont);
   // Wide TVmaze background when known (not on Claude, which blocks outside images); else the blurred thumbnail.
   const wide=!PROXY_ONLY&&imdbData[posterKey(cont.name)]?.backdrop;
   // Series picker: round posters; a vector ring around the active one closes over the 9 s (drawn smoothly,
