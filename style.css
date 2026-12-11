@@ -695,3 +695,25 @@ form .primary{justify-content:center;padding:.85rem;margin-top:.4rem}
 @media (max-width:600px){.notif-page .notif-link{gap:.7rem;padding:.5rem}.notif-page .notif-thumb{width:5.8rem}.notif-page .notif-text b{font-size:.9rem}.notif-open{padding:.4rem .55rem;font-size:.78rem}}
 /* Phones: the bell isn't at the right edge, so the list spans the top bar instead of running off the left side. */
 @media (max-width:600px){.notif{position:static}.notif-panel{left:var(--gutter);right:var(--gutter);width:auto;max-width:none}}
+/* Creator page: the creator's shows (for titles without a series name). */
+.cshows{margin-bottom:1.4rem;padding:1rem 1.1rem;border:1px solid var(--line);border-radius:14px;background:var(--bg-2)}
+.cshows-head p{margin:.35rem 0 .8rem;color:var(--muted);font-size:.85rem;max-width:62ch}
+.cshows-list{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.cshow{display:inline-flex;align-items:center;gap:.4rem;padding:.35rem .35rem .35rem .75rem;border-radius:10px;background:var(--surface-2);border:1px solid var(--line)}
+.cshow-text{display:grid;line-height:1.25}.cshow-text b{font-size:.86rem}.cshow-text small{font-size:.74rem;color:var(--muted)}
+.cshow-remove{width:1.8rem;height:1.8rem;border:0;border-radius:50%;background:none;color:var(--muted);font-size:1.1rem;line-height:1}
+.cshow-remove:hover{background:var(--surface-3);color:var(--text)}
+.cshow-add{padding:.55rem .9rem;border-radius:10px;border:1px dashed var(--line-strong);background:none;color:var(--text);font-weight:600;font-size:.85rem}
+.cshow-add:hover{background:var(--surface-2)}
+:is(.cshow-remove,.cshow-add):focus-visible{outline:2px solid var(--seen);outline-offset:2px}
+/* Series page: which TVmaze show it is. */
+.side-show{display:grid;gap:.2rem;padding:0 .2rem;font-size:.78rem;color:var(--muted)}
+/* TVmaze show picker. */
+.showpick-form{display:flex;gap:.5rem}.showpick-form input{flex:1;min-width:0}.showpick-form .primary{margin:0;padding:0 1.1rem}
+.showpick-status{color:var(--muted);font-size:.85rem;min-height:1.2em;margin:.6rem 0}
+.showpick-list{display:grid;gap:.4rem}
+dialog button.showpick-item:not(.close){display:flex;align-items:center;gap:.8rem;width:100%;padding:.45rem;text-align:left;border-color:var(--line);background:var(--bg-2);font-weight:400}
+dialog button.showpick-item:not(.close):hover{background:var(--surface-2);border-color:var(--line-strong)}
+.showpick-img{flex:none;width:2.6rem;height:3.7rem;border-radius:6px;overflow:hidden;background:var(--surface-3)}
+.showpick-img img{width:100%;height:100%;object-fit:cover;display:block}
+.showpick-text{display:grid;gap:.15rem;min-width:0}.showpick-text b{font-size:.92rem}.showpick-text small{color:var(--muted);font-size:.78rem}

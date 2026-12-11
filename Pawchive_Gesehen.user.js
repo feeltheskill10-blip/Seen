@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.19.11
+// @version      2.20.0
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -426,11 +426,12 @@ if(DASHBOARDS.includes(location.origin)){
     const followed=new Set(snapshot().filter(p=>p.seen).map(p=>p.service+'/'+p.creatorId));
     for(const q of queries.slice(0,40)){
       if(!q||typeof q.creator!=='string'||!followed.has(q.creator)||typeof q.name!=='string')continue;
-      const name=q.name.trim().slice(0,100),key=SEARCH+q.creator+'|'+name.toLowerCase();
+      // q: what to search for instead of the series name (the missing episode's title, for creators whose titles name no series).
+      const name=q.name.trim().slice(0,100),query=typeof q.q==='string'&&q.q.trim().length>1?q.q.trim().slice(0,100):name,key=SEARCH+q.creator+'|'+query.toLowerCase();
       if(name.length<2||searchQueue.some(x=>x.key===key))continue;
       const cached=GM_getValue(key,null);
       if(!q.force&&cached&&Date.now()-(cached.fetchedAt||0)<SEARCH_TTL){send('SEARCH_STATUS',{creator:q.creator,name,state:'cached',hits:cached.posts?.length||0,at:cached.fetchedAt});continue}
-      searchQueue.push({key,creator:q.creator,name});send('SEARCH_STATUS',{creator:q.creator,name,state:'queued'});
+      searchQueue.push({key,creator:q.creator,name,query});send('SEARCH_STATUS',{creator:q.creator,name,state:'queued'});
     }
     runSeriesSearch();
   }
@@ -443,7 +444,7 @@ if(DASHBOARDS.includes(location.origin)){
         // Page through all results (long shows easily exceed 200 posts); results are saved after every page
         // so the dashboard fills up while the search is still running.
         for(let page=0;page<25;page++){
-          const doc=await profileHTML(`https://pawchive.pw/${service}/user/${creatorId}?q=${encodeURIComponent(job.name)}${page?'&o='+page*50:''}`);
+          const doc=await profileHTML(`https://pawchive.pw/${service}/user/${creatorId}?q=${encodeURIComponent(job.query||job.name)}${page?'&o='+page*50:''}`);
           const cards=doc.querySelectorAll('article.post-card').length;found.push(...parseFeed(doc,service,creatorId));
           GM_setValue(job.key,{fetchedAt:Date.now(),creator:job.creator,posts:found.slice(0,1250)});publishFeeds();
           send('SEARCH_STATUS',{creator:job.creator,name:job.name,state:'running',hits:found.length});
@@ -525,15 +526,18 @@ if(DASHBOARDS.includes(location.origin)){
   // Also whether the show has ended and its final episode (TVmaze), so the dashboard can mark finished series,
   // and a wide background image (TVmaze) for the dashboard's header.
   const IMDB='paw-imdb-v3:',IMDB_TTL=14*24*60*60*1000,imdbQueue=[],imdbBusy=new Set();let imdbRunning=false;
-  function queueImdb(names){
+  // pins: TVmaze show IDs you picked in the dashboard per series name; such a show is looked up by ID, not by name.
+  const pinOf=(pins,key)=>{const v=Number(pins&&typeof pins==='object'?pins[key]:0);return Number.isInteger(v)&&v>0&&v<1e8?v:0};
+  const tvmazeById=id=>tvmazeJSON('https://api.tvmaze.com/shows/'+id);
+  function queueImdb(names,pins){
     if(!Array.isArray(names))return;
     for(const raw of names.slice(0,20)){
       if(typeof raw!=='string')continue;const name=raw.trim().slice(0,80),key=name.toLowerCase();
-      if(name.length<2||imdbBusy.has(key))continue;
+      const id=pinOf(pins,key);if(name.length<2||imdbBusy.has(key))continue;
       const cached=GM_getValue(IMDB+key,null);
       // Entries cached before 2.19.11 have no episodes per season: fetched again.
-      if(cached&&cached.seasons&&Date.now()-(cached.at||0)<IMDB_TTL){send('IMDB',{name,show:cached.show,eps:cached.eps,ended:!!cached.ended,final:cached.final||null,seasons:cached.seasons,backdrop:cached.backdrop||''});continue}
-      imdbBusy.add(key);imdbQueue.push({name,key});
+      if(cached&&cached.seasons&&(cached.pin||0)===id&&Date.now()-(cached.at||0)<IMDB_TTL){send('IMDB',{name,show:cached.show,eps:cached.eps,ended:!!cached.ended,final:cached.final||null,seasons:cached.seasons,backdrop:cached.backdrop||''});continue}
+      imdbBusy.add(key);imdbQueue.push({name,key,id});
     }
     runImdb();
   }
@@ -541,7 +545,7 @@ if(DASHBOARDS.includes(location.origin)){
     if(imdbRunning||!linked)return;imdbRunning=true;
     try{let job;while((job=imdbQueue.shift())){
       try{
-        const found=await tvmazeShow(job.name),show=/^tt\d+$/.test(found?.externals?.imdb||'')?found.externals.imdb:'',eps={};
+        const found=job.id?await tvmazeById(job.id):await tvmazeShow(job.name),show=/^tt\d+$/.test(found?.externals?.imdb||'')?found.externals.imdb:'',eps={};
         // A failed Wikidata lookup still sends the show ID (season pages work) and is retried after a day.
         if(show)try{
           const q=`SELECT ?imdb ?s ?e WHERE{?show wdt:P345 "${show}".?season wdt:P179 ?show;p:P179 [ps:P179 ?show;pq:P1545 ?s].?ep wdt:P4908 ?season;wdt:P345 ?imdb;p:P4908 [ps:P4908 ?season;pq:P1545 ?e].}`;
@@ -564,21 +568,21 @@ if(DASHBOARDS.includes(location.origin)){
           backdrop=safeThumbnail(bg?.resolutions.original.url||'');if(backdrop&&!/(^|\.)tvmaze\.com$/.test(new URL(backdrop).hostname))backdrop='';
         }catch(e){console.warn('Seen: TVmaze-Bilder '+job.name,e.message)}
         const full=Object.keys(eps).length>0;
-        GM_setValue(IMDB+job.key,{show,eps,ended,final,seasons,backdrop,at:full?Date.now():Date.now()-IMDB_TTL+24*60*60*1000});send('IMDB',{name:job.name,show,eps,ended,final,seasons,backdrop});
+        GM_setValue(IMDB+job.key,{show,eps,ended,final,seasons,backdrop,pin:job.id,at:full?Date.now():Date.now()-IMDB_TTL+24*60*60*1000});send('IMDB',{name:job.name,show,eps,ended,final,seasons,backdrop});
       }catch(e){console.warn('Seen: IMDb '+job.name,e.message)}
       finally{imdbBusy.delete(job.key)}
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{imdbRunning=false}
   }
-  function queuePosters(names){
+  function queuePosters(names,pins){
     if(!Array.isArray(names))return;
     for(const raw of names.slice(0,60)){
       if(typeof raw!=='string')continue;
       const name=raw.trim().slice(0,80),key=name.toLowerCase();
-      if(name.length<2||posterBusy.has(key))continue;
-      const cached=GM_getValue(POSTER+key,null);
+      const id=pinOf(pins,key);if(name.length<2||posterBusy.has(key))continue;
+      const old=GM_getValue(POSTER+key,null),cached=old&&(old.pin||0)===id?old:null;
       if(cached&&!cached.url&&Date.now()-(cached.at||0)<MISS_TTL){send('POSTER',{name,data:null});continue}
-      posterBusy.add(key);posterQueue.push({name,key,cached});
+      posterBusy.add(key);posterQueue.push({name,key,cached,id});
     }
     runPosters();
   }
@@ -591,10 +595,10 @@ if(DASHBOARDS.includes(location.origin)){
         else{
           // "Dr. Who" is listed as "Doctor Who". A hit only counts when its name matches the series name,
           // so a loose search result never shows the wrong poster.
-          const found=await tvmazeShow(job.name);
+          const found=job.id?await tvmazeById(job.id):await tvmazeShow(job.name);
           url=found?safeThumbnail(found.image?.original||found.image?.medium||''):'';show=found?String(found.name).slice(0,100):'';
           if(url&&!/(^|\.)tvmaze\.com$/.test(new URL(url).hostname))url='';
-          GM_setValue(POSTER+job.key,{url,show,at:Date.now()});
+          GM_setValue(POSTER+job.key,{url,show,pin:job.id,at:Date.now()});
         }
         if(!url){send('POSTER',{name:job.name,data:null});continue}
         const data=await shrinkImage(await imageBlob(url));
@@ -604,7 +608,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.19.11');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.20.0');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -613,10 +617,10 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='REFRESH_FEEDS'&&linked)fillFeeds(true);
       if(m.type==='SERIES_SEARCH'&&linked)queueSeriesSearch(m.queries);
       if(m.type==='GET_DESCRIPTIONS'&&linked)queueDescriptions(m.ids);
-      if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names);
-      if(m.type==='GET_IMDB'&&linked)queueImdb(m.names);
+      if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names,m.pins);
+      if(m.type==='GET_IMDB'&&linked)queueImdb(m.names,m.pins);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.19.11'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.20.0'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}

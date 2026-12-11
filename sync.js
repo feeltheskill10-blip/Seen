@@ -44,8 +44,8 @@
       if(wantedImages.size)send('GET_IMAGES',{urls:[...wantedImages]});
       if(seriesQueries)send('SERIES_SEARCH',{queries:seriesQueries});
       if(wantedDescriptions.size)send('GET_DESCRIPTIONS',{ids:[...wantedDescriptions]});
-      if(wantedPosters.size)send('GET_POSTERS',{names:[...wantedPosters]});
-      if(wantedImdb.size)send('GET_IMDB',{names:[...wantedImdb]});
+      if(wantedPosters.size)send('GET_POSTERS',{names:[...wantedPosters],pins:pinIds()});
+      if(wantedImdb.size)send('GET_IMDB',{names:[...wantedImdb],pins:pinIds()});
       document.getElementById('imageStatus').textContent='Fehlende Bilder werden im Hintergrund ergänzt.';
       // Merge the existing dashboard collection without replacing newer script records.
       if(!seeded){seeded=true;send('MERGE',{posts,requestId:'initial'})}
@@ -98,9 +98,11 @@
   window.addEventListener('seen-feed-refresh',()=>{if(connected)send('REFRESH_FEEDS')});
   window.addEventListener('seen-backup-done',()=>{if(connected)send('BACKUP_DONE')});
   let seriesQueries=null;
+  // Picked TVmaze shows per series name (app.js): the script then looks the show up by its ID, not by name.
+  const pinIds=()=>{try{return Object.fromEntries(Object.entries(showPins).map(([k,v])=>[k,Number(v?.id)||0]).filter(([,id])=>id>0))}catch{return {}}};
   const wantedDescriptions=new Set(),wantedPosters=new Set(),wantedImdb=new Set();
-  window.addEventListener('seen-imdb-request',event=>{if(!Array.isArray(event.detail))return;for(const n of event.detail)wantedImdb.add(n);if(connected)send('GET_IMDB',{names:event.detail})});
-  window.addEventListener('seen-posters-request',event=>{if(!Array.isArray(event.detail))return;for(const n of event.detail)wantedPosters.add(n);if(connected)send('GET_POSTERS',{names:event.detail})});
+  window.addEventListener('seen-imdb-request',event=>{if(!Array.isArray(event.detail))return;for(const n of event.detail)wantedImdb.add(n);if(connected)send('GET_IMDB',{names:event.detail,pins:pinIds()})});
+  window.addEventListener('seen-posters-request',event=>{if(!Array.isArray(event.detail))return;for(const n of event.detail)wantedPosters.add(n);if(connected)send('GET_POSTERS',{names:event.detail,pins:pinIds()})});
   window.addEventListener('seen-descriptions-request',event=>{if(!Array.isArray(event.detail))return;for(const id of event.detail)wantedDescriptions.add(id);if(connected)send('GET_DESCRIPTIONS',{ids:event.detail})});
   window.addEventListener('seen-series-search',event=>{if(!Array.isArray(event.detail))return;
     // A forced search ("Jetzt neu suchen") is sent once; the automatic list is kept for reconnects.
@@ -122,7 +124,7 @@
       connected=false;seeded=false;transport=null;
       state(document.documentElement.getAttribute('data-paw-seen-bridge')
         ? 'Auto-Sync: Verbindung wird erneut aufgebaut …'
-        : 'Auto-Sync: Skript 2.19.11 einrichten');
+        : 'Auto-Sync: Skript 2.20.0 einrichten');
       send('HELLO');
     }
     for(const [id,item] of pending){
@@ -133,7 +135,7 @@
     }
   }
   document.getElementById('refreshImages').addEventListener('click',()=>{
-    if(!connected){document.getElementById('imageStatus').textContent='Bitte zuerst Skript 2.19.11 aktivieren und beide Seiten neu laden.';return}
+    if(!connected){document.getElementById('imageStatus').textContent='Bitte zuerst Skript 2.20.0 aktivieren und beide Seiten neu laden.';return}
     document.getElementById('imageStatus').textContent='Bildabfrage wird gestartet …';
     send('ENRICH_IMAGES');
   });

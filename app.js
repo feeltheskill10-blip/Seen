@@ -60,6 +60,7 @@ window.addEventListener('seen-script-ready',e=>{
  });
 });
 function idbPut(key,value){try{idb?.transaction('img','readwrite').objectStore('img').put(value,key)}catch{}}
+function idbDel(key){try{idb?.transaction('img','readwrite').objectStore('img').delete(key)}catch{}}
 function showImage(url,data){for(const img of document.querySelectorAll('img[data-orig]'))if(img.dataset.orig===url&&img.getAttribute('src')!==data){img.src=data;img.hidden=false}}
 function requestImage(url){if(!url||imgCache.has(url)||imgFailed.has(url)||imgPending.has(url))return;imgQueue.add(url);if(!imgTimer)imgTimer=setTimeout(async()=>{await cacheLoaded;imgTimer=0;const urls=[...imgQueue].filter(u=>!imgCache.has(u));imgQueue.clear();urls.forEach(u=>imgPending.add(u));if(urls.length)window.dispatchEvent(new CustomEvent('seen-image-request',{detail:urls}))},250)}
 const imgReasons=new Map();let imgLoaded=0;
@@ -135,22 +136,134 @@ function parseEpisodes(title){
 const epId=(s,e)=>s*1000+e;
 const epLabel=(ep,noSeason)=>noSeason?`Folge ${ep.e}`:`${ep.s}×${ep.e}`;
 const seriesKeyOf=(creatorKey,name)=>creatorKey+'|'+name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'');
+
+// ── Series by episode titles, for creators whose titles name no series: 'Episode 12-16 "The Storm", "The Blue Spirit"' ──
+// You pick a creator's shows on the creator page (TVmaze). A post without a series name is then matched by the
+// episode titles it quotes; the show with the most matching titles wins, a tie or no match leaves the post out.
+// Picked shows are also "pins": the TVmaze show used for that series name everywhere (also "Falsche Serie? Ändern").
+// Episode lists come straight from TVmaze (no key, CORS allowed), cached for 7 days.
+const CSHOWS_KEY='seen-creator-shows-v1',PINS_KEY='seen-show-pins-v1',SHOWEPS_KEY='seen-show-eps-v1';
+const readStore=k=>{try{const v=JSON.parse(localStorage.getItem(k)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?v:{}}catch{return {}}};
+let creatorShows=readStore(CSHOWS_KEY),showPins=readStore(PINS_KEY),showEps=readStore(SHOWEPS_KEY);
+const showAsked=new Set(),showMemo=new Map(),parseMemo=new Map();
+function storeShows(){for(const [k,v] of [[CSHOWS_KEY,creatorShows],[PINS_KEY,showPins],[SHOWEPS_KEY,showEps]])try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+// Show names compare without "The", accents and punctuation ("Naruto Shippuden" = "Naruto: Shippūden").
+const flatName=t=>String(t||'').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/&/g,'and').replace(/^the\s+/,'').replace(/[^a-z0-9]+/g,'');
+// Episode titles: exact (only case, accents, punctuation ignored) and loose (also "the/a/an" and plural s ignored,
+// so "Lightning Blade: Ameyuri Ringo!" finds "The Lightning Blade: Ameyuri Ringo"). Exact hits count double.
+const exactTitle=t=>String(t||'').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/&/g,'and').replace(/[^a-z0-9]+/g,'');
+const looseTitle=t=>String(t||'').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g,'').replace(/&/g,' and ').split(/[^a-z0-9]+/).filter(w=>w&&!['the','a','an'].includes(w)).map(w=>w.length>3?w.replace(/s$/,''):w).join('');
+function loadShow(id){
+ id=String(id||'');const old=showEps[id];
+ if(!/^\d+$/.test(id)||demoMode||showAsked.has(id)||(old&&Date.now()-(old.at||0)<7*864e5))return;
+ showAsked.add(id);
+ fetch(`https://api.tvmaze.com/shows/${id}?embed=episodes`).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(j=>{
+  // Regular episodes only (specials have no number), in TVmaze order: season by season.
+  const list=(Array.isArray(j?._embedded?.episodes)?j._embedded.episodes:[]).filter(x=>Number.isInteger(x?.season)&&x.season>0&&Number.isInteger(x.number)&&x.number>0).map(x=>[x.season,x.number,String(x.name||'').slice(0,160)]);
+  showEps[id]={at:Date.now(),name:String(j?.name||'').slice(0,100),year:parseInt(j?.premiered,10)||0,ended:j?.status==='Ended',list};
+  showMemo.delete(id);parseMemo.clear();storeShows();scheduleRender();
+ }).catch(e=>{console.warn('seen: TVmaze-Folgenliste '+id,e.message);setTimeout(()=>showAsked.delete(id),60000)});
+}
+// A show's episodes, indexed. Shows that TVmaze splits by year (seasons 2007, 2008 …, e.g. Naruto Shippuden) are
+// counted straight through: "Folge 299", one list of 500.
+function showIndex(id){
+ id=String(id||'');const d=showEps[id];if(!d||!Array.isArray(d.list)||!d.list.length)return null;if(showMemo.has(id))return showMemo.get(id);
+ const abs=d.list.some(x=>x[0]>=1900),exact=new Map(),loose=new Map(),seasons={},put=(m,k,i)=>{if(k){if(!m.has(k))m.set(k,[]);if(!m.get(k).includes(i))m.get(k).push(i)}};
+ // Also every part after a colon: TVmaze lists "Book One: Water - Chapter Twelve: The Storm", creators write "The Storm".
+ d.list.forEach((x,i)=>{
+  const parts=String(x[2]).split(/:\s+/),names=new Set(parts.map((_,j)=>parts.slice(j).join(': ')));
+  for(const n of names){put(exact,exactTitle(n),i);put(loose,looseTitle(n),i)}
+  seasons[x[0]]=Math.max(seasons[x[0]]||0,x[1]);
+ });
+ const last=d.list[d.list.length-1];
+ const o={id,name:d.name,year:d.year,abs,list:d.list,exact,loose,ended:!!d.ended,seasons:abs?{1:d.list.length}:seasons,final:d.ended?(abs?{s:1,e:d.list.length}:{s:last[0],e:last[1]}):null};
+ showMemo.set(id,o);return o;
+}
+const showCode=(ix,i)=>ix.abs?{s:1,e:i+1,noSeason:true}:{s:ix.list[i][0],e:ix.list[i][1]};
+// Episode numbers in a title: "Episode 7 & 8", "Episodes 255-263", "Episodes 284, 285, 288" (ranges up to 40).
+function titleNumbers(text){
+ const m=String(text||'').match(/\b(?:Episodes?|Eps?\.?|Folgen?)\s*(\d{1,4}(?:\s*(?:-|–|&|\+|,|and|und|bis|to)\s*\d{1,4})*)/i);if(!m)return [];
+ const out=[];
+ for(const part of m[1].split(/\s*(?:&|\+|,|\band\b|\bund\b)\s*/i)){const r=part.match(/^(\d+)\s*(?:-|–|bis|to)\s*(\d+)$/i);if(r){const a=+r[1],b=+r[2];if(b>a&&b-a<=40)for(let x=a;x<=b;x++)out.push(x);else out.push(a)}else if(/^\d+$/.test(part.trim()))out.push(+part)}
+ return out;
+}
+const QUOTED=/["“”„«»]([^"“”„«»]{1,160})["“”«»]/g;
+function matchTitles(title,shows){
+ const t=String(title||''),quotes=[...t.matchAll(QUOTED)].map(m=>m[1]),cut=t.search(/["“”„«»]/),head=quotes.length&&cut>=0?t.slice(0,cut):t;
+ // Without quotes the rest of the title is tried as one episode title ("Episode 9 - The Waterbending Scroll").
+ const cand=quotes.length?quotes:[episodeTitle({title:t},'','')].filter(Boolean),nums=titleNumbers(head);
+ let best=null,tie=false;
+ for(const ix of shows){
+  let score=0;const hits=[];
+  for(const q of cand){const e=ix.exact.get(exactTitle(q)),l=e||ix.loose.get(looseTitle(q));if(l){score+=e?2:1;hits.push(l)}}
+  // A single matching title must also fit the title's episode number ('Episode 3 "Home"' is not Vinland Saga's "Home", 2×24).
+  if(hits.length===1&&nums.length&&!hits[0].some(i=>nums.includes(i+1)||nums.includes(ix.list[i][1])))continue;
+  if(!score)continue;
+  if(!best||score>best.score){best={ix,hits,score};tie=false}else if(score===best.score)tie=true;
+ }
+ if(!best||tie){
+  // No title found: with a single show the numbers alone are used, if they can only mean one episode
+  // (the show is counted straight through or has one season).
+  const only=shows.length===1&&shows[0];
+  if(!only||!nums.length||!(only.abs||Object.keys(only.seasons).length===1)||(quotes.length&&!best))return null;
+  const eps=nums.filter(n=>n<=only.list.length).map(n=>showCode(only,n-1));
+  return eps.length?{name:only.name,eps,show:only.id}:null;
+ }
+ const ix=best.ix,pick=l=>l.length===1||!nums.length?l[0]:(l.find(i=>nums.includes(i+1)||nums.includes(ix.list[i][1]))??l[0]),idx=new Set(best.hits.map(pick)),found=[...idx];
+ // The numbers fill what the quoted titles leave out ("Episodes 255-263" with five titles), when every found
+ // episode carries one of them: counted through the whole show, or within the found episodes' season.
+ if(nums.length){
+  if(found.every(i=>nums.includes(i+1)))for(const n of nums){if(n<=ix.list.length)idx.add(n-1)}
+  else{const sn=ix.list[found[0]][0];if(found.every(i=>ix.list[i][0]===sn&&nums.includes(ix.list[i][1])))for(const n of nums){const i=ix.list.findIndex(x=>x[0]===sn&&x[1]===n);if(i>=0)idx.add(i)}}
+ }
+ return {name:ix.name,eps:[...idx].sort((a,b)=>a-b).slice(0,40).map(i=>showCode(ix,i)),show:ix.id};
+}
+// What a post is: series name and episodes. Creators without picked shows: from the title as before.
+// Otherwise a title without series name is matched by its episode titles, and a title whose series name is one of
+// the picked shows ("Naruto Shippuden Episode 300") joins that show.
+function parsePost(p){
+ const ck=keyOf(p),list=creatorShows[ck];
+ if(!Array.isArray(list)||!list.length)return parseEpisodes(p.title);
+ const mk=ck+'\n'+p.title;if(parseMemo.has(mk))return parseMemo.get(mk);
+ // The name you picked the show under (it may carry the year), with the episodes from TVmaze.
+ const shows=list.map(x=>{const ix=showIndex(x.id);return ix&&{...ix,name:String(x.name||ix.name)}}).filter(Boolean),named=parseEpisodes(p.title);let r=named;
+ // "Book 2 Episode 1 …" / "Part 3 …" name a part, not a series.
+ if(!named||/^(?:book|part|arc|teil|buch|chapter|kapitel|vol(?:ume)?|cour)\s*(?:\d+|one|two|three|four|five|i{1,3}|iv|v)$/i.test(named.name))r=matchTitles(p.title,shows)||named;
+ else{
+  const a=flatName(named.name),same=shows.filter(ix=>{const b=flatName(ix.name);return a&&b&&(a===b||a.includes(b)||b.includes(a))}),exact=same.filter(ix=>flatName(ix.name)===a);
+  const use=exact.length===1?exact:same;
+  if(use.length)r=matchTitles(p.title,use)||(use.length===1?{name:use[0].name,eps:named.eps,show:use[0].id}:named);
+ }
+ parseMemo.set(mk,r);return r;
+}
+// TVmaze facts for a series name: from its picked show when its episode list is loaded, else from the script's lookup.
+function showInfo(name){
+ const k=posterKey(name),ix=showPins[k]&&showIndex(showPins[k].id),d=imdbData[k];
+ if(!ix)return d;
+ return {...(d||{}),seasons:ix.seasons,ended:ix.ended,final:ix.final,abs:ix.abs,...(ix.abs?{eps:{}}:{})};
+}
+// The title of an episode of a picked show, for the search on Pawchive (the creator's titles don't name the series).
+function showEpisodeName(s,ep){
+ const ix=s.show&&showIndex(s.show);if(!ix||!ep)return '';
+ const i=ix.abs?ep.e-1:ix.list.findIndex(x=>x[0]===ep.s&&x[1]===ep.e);
+ return ix.list[i]?.[2]||'';
+}
 function buildSeries(a){
  const items=new Map();for(const p of a)if(p.seen||p.saved)items.set(p.id,p);for(const fp of feedPosts())if(!items.has(fp.id))items.set(fp.id,fp);
  const map=new Map();
  for(const p of items.values()){
-  const parsed=parseEpisodes(p.title);if(!parsed||!parsed.eps.length)continue;
+  const parsed=parsePost(p);if(!parsed||!parsed.eps.length)continue;
   const k=seriesKeyOf(keyOf(p),parsed.name);let s=map.get(k);
-  if(!s){s={key:k,name:parsed.name,ref:p,entries:[],noSeason:true};map.set(k,s)}
+  if(!s){s={key:k,name:parsed.name,ref:p,entries:[],noSeason:true,show:parsed.show||null};map.set(k,s)}
   if(p.seen&&!s.named){s.name=parsed.name;s.named=true}
   if(!p.isFeed&&(p.creatorAvatar||s.ref.isFeed))s.ref=p;
-  s.entries.push({p,eps:parsed.eps});if(parsed.eps.some(x=>!x.noSeason))s.noSeason=false;
+  s.entries.push({p,eps:parsed.eps});if(parsed.eps.some(x=>!x.noSeason))s.noSeason=false;if(parsed.show)s.show=parsed.show;
  }
  const rank=p=>p.seen?3:p.saved?2:1,out=[];
  for(const s of map.values()){
   // One seen post with season and episode ("3×5") is enough (the series search then finds the rest); titles with
   // only "Episode 5" need a second post, or every numbered podcast would become a series.
-  const seenPosts=s.entries.filter(x=>x.p.seen).map(x=>x.p);if(!seenPosts.length||(s.entries.length<2&&s.noSeason))continue;
+  const seenPosts=s.entries.filter(x=>x.p.seen).map(x=>x.p);if(!seenPosts.length||(s.entries.length<2&&s.noSeason&&!s.show))continue;
   const eps=new Map();
   for(const x of s.entries)for(const ep of x.eps){const id=epId(ep.s,ep.e),cur=eps.get(id);if(!cur||rank(x.p)>rank(cur.p))eps.set(id,{s:ep.s,e:ep.e,p:x.p})}
   const seenIds=[...eps.values()].filter(x=>x.p.seen).map(x=>epId(x.s,x.e)).sort((x,y)=>x-y),lastId=seenIds[seenIds.length-1],last=eps.get(lastId);
@@ -179,15 +292,89 @@ function searchNote(s,side=false){
  const text=side
   ?(!st?'Durchsucht alle Posts dieses Creators nach der Serie.':busy?running:st.state==='done'?`Zuletzt gesucht: gerade eben, ${st.hits} Treffer.`:st.state==='cached'?`Zuletzt gesucht vor ${ago}, ${st.hits} Treffer.`:`Suche fehlgeschlagen: ${st.message||'unbekannter Fehler'}.`)
   :(!st?'Die Suche auf Pawchive wird angefragt …':busy?running:st.state==='done'?`Suche abgeschlossen: ${st.hits} Treffer, die fehlenden Folgen waren nicht dabei.`:st.state==='cached'?`Letzte Suche vor ${ago} mit ${st.hits} Treffern, die fehlenden Folgen waren nicht dabei.`:`Suche fehlgeschlagen: ${st.message||'unbekannter Fehler'}.`);
- return `<span class="ep-search-text">${esc(text)}</span>${busy?'':`<button class="row-refresh" data-search-force data-creator="${esc(creator)}" data-name="${esc(s.name)}">${icon('search')}<span>${side?'Weitere Folgen suchen':'Jetzt neu suchen'}</span></button>`}`;
+ return `<span class="ep-search-text">${esc(text)}</span>${busy?'':`<button class="row-refresh" data-search-force data-creator="${esc(creator)}" data-name="${esc(s.name)}"${s.show&&searchQuery(s).q?` data-q="${esc(searchQuery(s).q)}"`:''}>${icon('search')}<span>${side?'Weitere Folgen suchen':'Jetzt neu suchen'}</span></button>`}`;
 }
 function requestSeriesSearch(series){
  if(demoMode)return;
  // Finished series need no search for a "next" episode that doesn't exist.
- const queries=series.filter(s=>(!s.next.p||s.jump||s.startsLate||s.gaps.some(g=>!g.p))&&!seriesComplete(s)).map(s=>({creator:keyOf(s.ref),name:s.name})),signature=JSON.stringify(queries);
+ const queries=series.filter(s=>(!s.next.p||s.jump||s.startsLate||s.gaps.some(g=>!g.p))&&!seriesComplete(s)).map(s=>({creator:keyOf(s.ref),name:s.name,...searchQuery(s)})).filter(q=>q.q!==''),signature=JSON.stringify(queries);
  if(!queries.length||signature===lastSeriesSearch)return;
  lastSeriesSearch=signature;window.dispatchEvent(new CustomEvent('seen-series-search',{detail:queries}));
 }
+// Series found by episode titles are searched on Pawchive by the title of the missing episode, since the creator's
+// titles don't name the series. {} = search by series name; q '' = nothing to search for.
+function searchQuery(s){
+ if(!s.show)return {};
+ const ep=!s.next.p?s.next:s.gaps.find(g=>!g.p)||(s.jump?followingEp(s.name,s.last,s.noSeason):null);
+ // Only the part after the last colon: "Book One: Water - Chapter Ten: Jet" is searched as "Jet".
+ return {q:showEpisodeName(s,ep).split(/:\s+/).pop().trim().slice(0,100)};
+}
+
+// ── Picking TVmaze shows: "Serien dieses Creators" on the creator page, "Falsche Serie? Ändern" on a series page ──
+let showPick=null;
+function creatorShowsBlock(ck){
+ const list=Array.isArray(creatorShows[ck])?creatorShows[ck]:[],own=[];
+ if(list.length){const seen=new Map();for(const p of data())if(keyOf(p)===ck)seen.set(p.id,p);for(const fp of feedPosts())if(keyOf(fp)===ck&&!seen.has(fp.id))seen.set(fp.id,fp);own.push(...seen.values())}
+ const chips=list.map(x=>{
+  const ix=showIndex(x.id),n=ix?own.filter(p=>parsePost(p)?.show===ix.id).length:0;
+  const state=ix?`${n} ${n===1?'Post':'Posts'} erkannt`:'Folgenliste wird geladen …';
+  return `<span class="cshow"><span class="cshow-text"><b>${esc(x.name)}</b><small>${x.year?esc(x.year)+' · ':''}${state}</small></span><button class="cshow-remove" data-show-remove="${esc(x.id)}" data-creator="${esc(ck)}" aria-label="${esc(x.name)} entfernen" title="Entfernen">×</button></span>`;
+ }).join('');
+ return `<section class="cshows" aria-labelledby="cshowsTitle"><div class="cshows-head"><span class="eyebrow" id="cshowsTitle">Serien dieses Creators</span><p>Nennt der Creator die Serie nicht im Titel (z. B. „Episode 12 "The Storm"“), erkennt seen. die Folgen an ihren Titeln. Wähle dafür hier seine Serien aus.</p></div><div class="cshows-list">${chips}<button class="cshow-add" data-show-add="${esc(ck)}">+ Serie hinzufügen</button></div></section>`;
+}
+function openShowPick(mode,query){
+ showPick=mode;
+ $('#showPickTitle').textContent=mode.creator?'Serie hinzufügen':'Richtige Serie wählen';
+ $('#showPickHint').textContent=mode.creator?'Suche die Serie auf TVmaze und wähle die richtige Fassung (Jahr beachten).':`Welche Serie ist „${mode.name}“? Folgenzahl, Finale, Poster und IMDb kommen dann von dieser Serie.`;
+ $('#showPickQuery').value=query||'';$('#showPickList').innerHTML='';$('#showPickStatus').textContent='';
+ $('#showPick').showModal();if(query)searchShows(query);else $('#showPickQuery').focus();
+}
+let showSearchSerial=0;
+async function searchShows(q){
+ const serial=++showSearchSerial,status=$('#showPickStatus'),out=$('#showPickList');
+ status.textContent='Suche auf TVmaze …';out.innerHTML='';
+ try{
+  const r=await fetch('https://api.tvmaze.com/search/shows?q='+encodeURIComponent(q.trim().slice(0,100)));if(!r.ok)throw Error('HTTP '+r.status);
+  const list=(await r.json()).map(x=>x?.show).filter(x=>Number.isInteger(x?.id)).slice(0,12);if(serial!==showSearchSerial)return;
+  status.textContent=list.length?'':'Keine Serie gefunden. Versuche den englischen Originaltitel.';
+  out.innerHTML=list.map(x=>{
+   const year=parseInt(x.premiered,10)||'',img=!PROXY_ONLY&&/^https:\/\/static\.tvmaze\.com\//.test(x.image?.medium||'')?x.image.medium:'';
+   const meta=[year,x.network?.name||x.webChannel?.name,x.type,x.status==='Ended'?'beendet':x.status==='Running'?'läuft':''].filter(Boolean).join(' · ');
+   return `<button class="showpick-item" data-pick-id="${x.id}" data-pick-name="${esc(String(x.name).slice(0,100))}" data-pick-year="${esc(year)}"><span class="showpick-img">${img?`<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">`:''}</span><span class="showpick-text"><b>${esc(x.name)}</b><small>${esc(meta)}</small></span></button>`;
+  }).join('');
+ }catch(e){if(serial===showSearchSerial)status.textContent='TVmaze ist nicht erreichbar ('+e.message+').'}
+}
+// A new show for a series name: the script's facts and the poster for that name are fetched again.
+function forgetShowFacts(name){
+ const k=posterKey(name);delete imdbData[k];imdbAsked.delete(k);delete posterState[k];posterAsked.delete(k);imgCache.delete('poster:'+k);idbDel('poster:'+k);
+ try{localStorage.setItem(IMDB_KEY,JSON.stringify(imdbData));localStorage.setItem(POSTER_KEY,JSON.stringify(posterState))}catch{}
+}
+function pickShow(id,name,year){
+ const m=showPick;if(!m)return;const pick={id:String(id),name,year:parseInt(year,10)||0};
+ if(m.creator){
+  const list=Array.isArray(creatorShows[m.creator])?creatorShows[m.creator]:[];
+  // Two shows of the same name (Avatar 2005 and 2024) get the year added, so their series, posters and facts stay apart.
+  const taken=showPins[posterKey(name)];if(taken&&taken.id!==pick.id&&!list.some(x=>x.id===pick.id)){name=`${name} (${pick.year||pick.id})`;pick.name=name}
+  if(!list.some(x=>x.id===pick.id))creatorShows[m.creator]=[...list,pick].slice(0,20);
+  if(showPins[posterKey(name)]?.id!==pick.id)forgetShowFacts(name);
+  showPins[posterKey(name)]=pick;
+ }else{
+  // The series page's show: also replaced in its creator's list, so its posts are matched against the new show.
+  if(m.creator===undefined&&m.from&&m.ck){const list=creatorShows[m.ck];if(Array.isArray(list))creatorShows[m.ck]=list.map(x=>x.id===m.from?pick:x).filter((x,i,a)=>a.findIndex(y=>y.id===x.id)===i)}
+  forgetShowFacts(m.name);showPins[posterKey(m.name)]=pick;
+  if(posterKey(name)!==posterKey(m.name)){forgetShowFacts(name);showPins[posterKey(name)]=pick}
+ }
+ parseMemo.clear();storeShows();loadShow(pick.id);$('#showPick').close();render();
+ toast(`${name}${pick.year?' ('+pick.year+')':''} ${m.creator?'hinzugefügt':'gewählt'}`);
+}
+$('#showPickForm').addEventListener('submit',e=>{e.preventDefault();const q=$('#showPickQuery').value.trim();if(q)searchShows(q)});
+$('#showPickList').addEventListener('click',e=>{const b=e.target.closest('[data-pick-id]');if(b)pickShow(b.dataset.pickId,b.dataset.pickName,b.dataset.pickYear)});
+document.addEventListener('click',e=>{
+ const add=e.target.closest('[data-show-add]');if(add)openShowPick({creator:add.dataset.showAdd},'');
+ const fix=e.target.closest('[data-show-fix]');if(fix)openShowPick({name:fix.dataset.showFix,ck:fix.dataset.creator,from:fix.dataset.from||''},fix.dataset.showFix);
+ const rm=e.target.closest('[data-show-remove]');
+ if(rm){const ck=rm.dataset.creator,list=creatorShows[ck];if(Array.isArray(list)){creatorShows[ck]=list.filter(x=>x.id!==rm.dataset.showRemove);if(!creatorShows[ck].length)delete creatorShows[ck];parseMemo.clear();storeShows();render()}}
+});
 // Series posters from TVmaze, delivered by the userscript and cached in IndexedDB as "poster:<name>".
 // While a poster is missing (or none exists) the latest episode thumbnail stays visible.
 const POSTER_KEY='seen-posters-v1',posterAsked=new Set();let posterState={};
@@ -226,7 +413,12 @@ function seriesCard(s){
 // Episode codes a post covers, e.g. "4×8 & 4×9".
 // The next episode as shown everywhere: every episode of its post ("1×3 & 1×4"), or the computed code when no post is known.
 function nextCode(s){return (s.next.p&&postEpisodes(s.next.p,s.noSeason))||epLabel(s.next,s.noSeason)}
-function postEpisodes(p,noSeason){const parsed=parseEpisodes(p.title);return parsed?parsed.eps.map(ep=>epLabel(ep,noSeason)).join(' & '):''}
+// Three or more episodes in a row are shortened: "Folge 255 bis 263", "2×18 bis 2×22".
+function postEpisodes(p,noSeason){
+ const parsed=parsePost(p);if(!parsed)return '';const runs=[];
+ for(const ep of parsed.eps){const r=runs[runs.length-1];if(r&&r[r.length-1].s===ep.s&&r[r.length-1].e+1===ep.e)r.push(ep);else runs.push([ep])}
+ return runs.map(r=>r.length<3?r.map(ep=>epLabel(ep,noSeason)).join(' & '):`${epLabel(r[0],noSeason)} bis ${noSeason?r[r.length-1].e:epLabel(r[r.length-1],noSeason)}`).join(' & ');
+}
 // Post descriptions from Pawchive (plain text, delivered by the userscript), cached in this browser.
 const DESC_KEY='seen-desc-v1',descAsked=new Set(),descWanted=new Set();let descs={},descTimer=0;
 try{descs=JSON.parse(localStorage.getItem(DESC_KEY)||'{}')||{}}catch{descs={}}
@@ -251,7 +443,7 @@ document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.tar
 // so "Dr. Who Reaction 15x8 - The Reality War" becomes "The Reality War". Without a real title it returns
 // `fallback` (where the episode code is shown anyway, pass '') or else the code itself, e.g. "15×8".
 function episodeTitle(p,seriesName,fallback){
- if(fallback===undefined){const parsed=parseEpisodes(p.title);fallback=parsed?parsed.eps.map(ep=>epLabel(ep,ep.noSeason)).join(' & '):p.title}
+ if(fallback===undefined){const parsed=parsePost(p);fallback=parsed?postEpisodes(p,parsed.eps.every(ep=>ep.noSeason)):p.title}
  let t=String(p.title||'');
  if(seriesName)t=t.replace(new RegExp(seriesName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i'),' ');
  for(const re of [...EP_FORMS,EP_LOOSE])t=t.replace(re,' ');
@@ -285,12 +477,14 @@ function requestImdb(name){
 }
 function imdbUrl(name,s,e){
  const d=imdbData[posterKey(name)];const id=d?.eps?.[s+'x'+e];
+ // Shows counted straight through ("Folge 299") have other seasons on IMDb: the show page.
+ if(showInfo(name)?.abs)return /^tt\d+$/.test(d?.show||'')?`https://www.imdb.com/title/${d.show}/`:'https://www.imdb.com/find/?s=tt&q='+encodeURIComponent(name);
  if(/^tt\d+$/.test(id||''))return 'https://www.imdb.com/title/'+id+'/';
  if(/^tt\d+$/.test(d?.show||''))return `https://www.imdb.com/title/${d.show}/episodes/?season=${s}`;
  return 'https://www.imdb.com/find/?s=tt&q='+encodeURIComponent(name);
 }
 function imdbLinks(p,seriesName){
- const parsed=seriesName&&parseEpisodes(p.title);if(!parsed)return '';
+ const parsed=seriesName&&parsePost(p);if(!parsed)return '';
  const eps=parsed.eps.slice(0,4),one=eps.length===1;
  const link=(ep,inner,cls)=>`<a class="${cls}" href="${esc(imdbUrl(seriesName,ep.s,ep.e))}" data-imdb="${esc(posterKey(seriesName))}" data-s="${ep.s}" data-e="${ep.e}" target="_blank" rel="noopener noreferrer" title="Folge ${ep.e} auf IMDb" aria-label="Folge ${ep.e} auf IMDb öffnen">${inner}</a>`;
  const logo='<span class="imdb-logo">IMDb</span>';
@@ -321,11 +515,11 @@ function nextEpisode(ep,d){
  return seasonEnd&&(size[ep.s+1]||l[(ep.s+1)+'x1'])?{s:ep.s+1,e:1}:{s:ep.s,e:ep.e+1};
 }
 // Series without seasons ("Folge 14") just count up.
-function followingEp(name,ep,noSeason){return (!noSeason&&nextEpisode(ep,imdbData[posterKey(name)]))||{s:ep.s,e:ep.e+1}}
+function followingEp(name,ep,noSeason){return (!noSeason&&nextEpisode(ep,showInfo(name)))||{s:ep.s,e:ep.e+1}}
 // A series counts as finished when TVmaze says the show ended and you have seen its final episode (gaps before it don't matter).
 function seriesComplete(s){
- const d=imdbData[posterKey(s.name)];
- return !s.noSeason&&!!d?.ended&&!!d.final&&epId(s.last.s,s.last.e)>=epId(d.final.s,d.final.e);
+ const d=showInfo(s.name);
+ return (!s.noSeason||!!d?.abs)&&!!d?.ended&&!!d.final&&epId(s.last.s,s.last.e)>=epId(d.final.s,d.final.e);
 }
 // Junk thumbnails (tiny, nearly colourless like a white blob, or black) are hidden so the poster art shows instead.
 // "Black" means really black (measured 0.000): dark but real movie thumbnails sit around 0.05-0.06 and must stay.
@@ -343,7 +537,7 @@ let seriesByPost=new Map(),seriesOfPost=new Map();
 const artWanted=new Set();let artTimer=0;
 function artName(p){
  const known=seriesByPost.get(p.id);if(known)return known;
- const name=parseEpisodes(p.title)?.name||'';
+ const name=parsePost(p)?.name||'';
  if(name){artWanted.add(name);if(!artTimer)artTimer=setTimeout(()=>{artTimer=0;requestPosters([...artWanted].map(name=>({name})));artWanted.clear()},0)}
  return name;
 }
@@ -353,8 +547,10 @@ function episodeRow(p,num,noSeason,seriesName=''){
  // One episode: IMDb sits in the button row. Several: the IMDb group gets its own row below.
  const imdb=imdbLinks(p,seriesName),multi=imdb.includes('imdb-ep');
  // A post with several episodes shows its range: "01", small "& 02" below when it spans two episodes, "bis 04" from three on.
- const eps=parseEpisodes(p.title)?.eps||[],upTo=Math.max(num,...eps.map(x=>x.e)),pad=n=>String(n).padStart(2,'0'),joiner=upTo-num===1?'&amp;':'bis';
- return `<article class="ep-row ${p.seen?'is-seen':'is-open'}"><div class="ep-num" aria-hidden="true">${pad(num)}${upTo>num?`<small>${joiner} ${pad(upTo)}</small>`:''}</div>
+ const eps=parsePost(p)?.eps||[],upTo=Math.max(num,...eps.map(x=>x.e)),pad=n=>String(n).padStart(2,'0'),joiner=upTo-num===1?'&amp;':'bis',
+  // Episodes with a gap ("284, 285, 288") show how many more there are instead of a range.
+  inRow=eps.length===upTo-num+1;
+ return `<article class="ep-row ${p.seen?'is-seen':'is-open'}"><div class="ep-num" aria-hidden="true">${pad(num)}${upTo>num?`<small>${inRow?joiner+' '+pad(upTo):'+'+(eps.length-1)}</small>`:''}</div>
 <div class="ep-thumb" style="--h:${hue(p)}"><span class="tile-initial">${esc(initials(p))}</span>${episodeArt(seriesName)}${image(p)}${p.url?`<a class="tile-link" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(p.title)} auf Pawchive öffnen"></a><span class="tile-play" aria-hidden="true">${icon('play')}</span>`:''}${p.seen?`<span class="ep-seen-badge">${icon('check')}</span>`:''}</div>
 <div class="ep-body"><h3 title="${esc(p.title)}">${esc(episodeTitle(p,seriesName))}</h3><div class="tile-meta"><span>${p.seen?'Gesehen '+date(p.seenAt)+(validSeenAt(p.seenAt)?' · '+historyTime(p.seenAt):''):p.isFeed?'Erschienen '+date(p.published):'Gemerkt '+date(p.updatedAt)}</span></div>
 <div class="ep-actions"><button class="${p.seen?'on':''}" data-action="seen" data-id="${esc(p.id)}" aria-label="${p.seen?'Als ungesehen markieren':'Als gesehen markieren'}: ${esc(p.title)}">${icon(p.seen?'check':'eye')}${p.seen?'Gesehen':'Gesehen markieren'}</button>${p.url?`<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Öffnen${icon('arrow')}</a>`:''}<button class="ep-save" data-action="saved" data-id="${esc(p.id)}" title="${label}" aria-label="${label}: ${esc(p.title)}" aria-pressed="${p.saved}">${icon('bookmark')}</button>${multi?'':imdb}</div>${multi?`<div class="ep-actions ep-imdb-row">${imdb}</div>`:''}</div>
@@ -363,12 +559,17 @@ function episodeRow(p,num,noSeason,seriesName=''){
 // Seasons of a series. count = episodes in the season: the real number from TVmaze when the show is known (then every
 // season is listed, also those without a post on Pawchive), else the known range on Pawchive. min/max = known episodes.
 function seasonList(s){
- const seasons=new Map(),size=s.noSeason?{}:imdbData[posterKey(s.name)]?.seasons||{};
+ const info=showInfo(s.name),seasons=new Map(),size=s.noSeason&&!info?.abs?{}:info?.seasons||{};
  for(const ep of s.eps.values()){if(!seasons.has(ep.s))seasons.set(ep.s,{eps:[],seen:0});const x=seasons.get(ep.s);x.eps.push(ep.e);if(ep.p.seen)x.seen++}
  for(const sn of Object.keys(size))if(!seasons.has(+sn))seasons.set(+sn,{eps:[],seen:0});
  return [...seasons].sort((a,b)=>a[0]-b[0]).map(([sn,x])=>{const known=x.eps.length>0,min=known?Math.min(...x.eps):0,max=known?Math.max(...x.eps):0;return {sn,min,max,seen:x.seen,known,count:size[sn]?Math.max(size[sn],max):max-min+1}});
 }
 // Sticky side panel: cover, next episode, progress per season, gaps.
+// Which TVmaze show the series is, with a way to pick another one.
+function showLine(s){
+ const k=posterKey(s.name),pin=showPins[k],found=pin?pin.name+(pin.year?` (${pin.year})`:''):posterState[k]&&!['none','ok'].includes(posterState[k])?posterState[k]:'';
+ return `<div class="side-show">${found?`<span>TVmaze: ${esc(found)}</span>`:posterState[k]==='none'?'<span>Auf TVmaze nicht gefunden</span>':''}<button class="side-link" data-show-fix="${esc(s.name)}" data-creator="${esc(keyOf(s.ref))}" data-from="${esc(s.show||'')}">Falsche Serie? Ändern</button></div>`;
+}
 function seriesSide(s){
  const nextLabel=nextCode(s),seasons=seasonList(s),total=s.total,pct=total?Math.round(s.seenCount/total*100):0,open=total-s.seenCount;
  const complete=seriesComplete(s);
@@ -381,6 +582,7 @@ ${cta}
 ${seasons.length>1||!s.noSeason?`<div class="side-block"><span class="eyebrow">Staffeln</span><div class="side-seasons">${seasons.map(x=>{const count=x.count,w=Math.round(x.seen/count*100);return `<button class="side-season${x.seen>=count?' done':''}" data-season="${x.sn}"${x.known?'':' disabled title="Noch keine Folge dieser Staffel auf Pawchive"'}><span>${s.noSeason?'Folgen':'Staffel '+x.sn}</span><span class="side-season-bar"><i style="width:${w}%"></i></span><b>${x.seen}/${count}</b></button>`}).join('')}</div></div>`:''}
 ${s.gaps.length?`<div class="side-block"><span class="eyebrow">Übersprungen</span><div class="chips">${s.gaps.slice(0,10).map(g=>`<span class="chip chip-gap">${esc(epLabel(g,s.noSeason))}</span>`).join('')}${s.gaps.length>10?`<span class="chip">+${s.gaps.length-10}</span>`:''}</div></div>`:''}
 ${complete?'':`<div class="side-block side-search"><span class="eyebrow">Folgen auf Pawchive</span>${searchNote(s,true)}</div>`}
+${showLine(s)}
 <a class="side-creator" href="${creatorLink(s.ref)}">${avatar(s.ref)}<span>${esc(s.ref.creator)}</span><span aria-hidden="true">↗</span></a></aside>`;
 }
 function seriesDetail(s){
@@ -526,6 +728,7 @@ function render(){
  requestSeriesSearch(series);requestPosters(series);
  // IMDb links on the series page, and the "finished" state for every series card.
  for(const s of series)requestImdb(s.name);
+ for(const pin of Object.values(showPins))loadShow(pin?.id);
  $('#navCount').textContent=a.filter(p=>p.seen).length;$('#savedCount').textContent=a.filter(p=>p.saved).length;$('#seriesCount').textContent=series.length;
  $('#demoBanner').hidden=!demoMode;$('#demo').hidden=demoMode;
  $('#home').hidden=!home;$('#browse').hidden=home;
@@ -536,7 +739,8 @@ function render(){
  // Only the 30 newest as tiles: hundreds of tiles (each fetching its image through the script) made opening a creator slow.
  const [csvc,ccid]=(activeCreator||'').split('/'),more=unseen.length-30;
  const moreTile=more>0?`<a class="row-more" href="https://pawchive.pw/${encodeURIComponent(csvc)}/user/${encodeURIComponent(ccid)}" target="_blank" rel="noopener noreferrer"><b>+${more}</b><span>weitere auf Pawchive</span>${icon('arrow')}</a>`:'';
- extra.hidden=!unseen.length;extra.innerHTML=unseen.length?row('Auf Pawchive','Noch nicht gesehen ('+unseen.length+')','',unseen.slice(0,30).map(p=>tile(p)).join('')+moreTile,'',`<button class="row-refresh" data-refresh-feeds title="Neue Posts jetzt auf Pawchive suchen">${icon('sync')}<span>Aktualisieren</span></button>`):'';
+ const showsBlock=activeCreator&&!demoMode?creatorShowsBlock(activeCreator):'';
+ extra.hidden=!unseen.length&&!showsBlock;extra.innerHTML=showsBlock+(unseen.length?row('Auf Pawchive','Noch nicht gesehen ('+unseen.length+')','',unseen.slice(0,30).map(p=>tile(p)).join('')+moreTile,'',`<button class="row-refresh" data-refresh-feeds title="Neue Posts jetzt auf Pawchive suchen">${icon('sync')}<span>Aktualisieren</span></button>`):'');
  // Creator page: Patreon logo linking to the creator's Patreon page (Pawchive keeps the Patreon user ID).
  const [svc,cid]=(activeCreator||'').split('/'),origin=$('#creatorOrigin');
  origin.hidden=svc!=='patreon'||!cid;
@@ -606,7 +810,7 @@ document.addEventListener('click',e=>{
  if(b.dataset.scroll){const track=b.closest('.row').querySelector('.row-track');track.scrollBy({left:Number(b.dataset.scroll)*track.clientWidth*.85,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}
  if(b.hasAttribute('data-jump-current'))scrollToCurrent(true);
  if(b.dataset.season)document.getElementById('season-'+b.dataset.season)?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
- if(b.hasAttribute('data-search-force')){const creator=b.dataset.creator,name=b.dataset.name;searchStatus.set(searchKey(creator,name),{creator,name,state:'queued'});window.dispatchEvent(new CustomEvent('seen-series-search',{detail:[{creator,name,force:true}]}));render()}
+ if(b.hasAttribute('data-search-force')){const creator=b.dataset.creator,name=b.dataset.name;searchStatus.set(searchKey(creator,name),{creator,name,state:'queued'});window.dispatchEvent(new CustomEvent('seen-series-search',{detail:[{creator,name,force:true,...(b.dataset.q?{q:b.dataset.q}:{})}]}));render()}
  if(b.hasAttribute('data-refresh-feeds')){window.dispatchEvent(new CustomEvent('seen-feed-refresh'));toast('Suche auf Pawchive nach neuen Posts …')}
  if(b.dataset.action){const p=data().find(p=>p.id===b.dataset.id)||(!demoMode&&adoptFeedPost(b.dataset.id));if(!p)return;undoState={before:{...p},demo:demoMode};p[b.dataset.action]=!p[b.dataset.action];p.updatedAt=new Date().toISOString();if(b.dataset.action==='seen'){p.seenAt=p.seen?p.updatedAt:null;if(p.seen)p.saved=false}if(!demoMode){save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}))}if(activeSeries&&b.dataset.action==='seen'&&p.seen)seriesAdvance=p.id;render();toast(b.dataset.action==='saved'?(p.saved?'Für später gemerkt':'Aus der Merkliste entfernt'):(p.seen?'Als gesehen markiert':'Als ungesehen markiert'),true)}
  if(b.hasAttribute('data-close'))b.closest('dialog').close();
@@ -631,7 +835,7 @@ if(PROXY_ONLY){$('#backup').hidden=true;$('#backupSetup').hidden=true}
 $('#backup').onclick=()=>{const blob=new Blob([backupJSON()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=demoMode?'seen-demo.json':'seen-backup.json';a.click();backupDone();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#addForm').onsubmit=e=>{e.preventDefault();if(demoMode){toast('Bitte zuerst die Demo schließen.');return}const f=new FormData(e.target),info=urlInfo(f.get('url'));if(!info){toast('Bitte eine gültige Pawchive-Post-URL verwenden.');return}const old=posts.find(p=>p.id===info.id),p={...old,...info,title:f.get('title').trim()||`Post ${info.postId}`,creator:f.get('creator').trim()||`Creator ${info.creatorId}`,seen:f.has('seen'),saved:!f.has('seen'),updatedAt:new Date().toISOString(),seenAt:f.has('seen')?new Date().toISOString():null};posts=posts.filter(x=>x.id!==p.id).concat(p);save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}));e.target.reset();$('#add').close();render();toast('Post gespeichert')};
 
-let script='';fetch('Pawchive_Gesehen.user.js?v=2.19.11',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
+let script='';fetch('Pawchive_Gesehen.user.js?v=2.20.0',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
 // Script update: the connected script's version (sent on READY) against the one published next to this dashboard.
 let connectedVersion='';
 const olderVersion=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);return false};
