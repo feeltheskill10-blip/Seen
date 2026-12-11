@@ -157,12 +157,16 @@ function loadShow(id){
  id=String(id||'');const old=showEps[id];
  if(!/^\d+$/.test(id)||demoMode||showAsked.has(id)||(old&&Date.now()-(old.at||0)<7*864e5))return;
  showAsked.add(id);
- fetch(`https://api.tvmaze.com/shows/${id}?embed=episodes`).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(j=>{
+ fetchShow(id).then(()=>{parseMemo.clear();storeShows();scheduleRender()}).catch(e=>{console.warn('seen: TVmaze-Folgenliste '+id,e.message);setTimeout(()=>showAsked.delete(id),60000)});
+}
+// Fetches a show with its episodes into showEps (not saved: the caller decides).
+function fetchShow(id){
+ return fetch(`https://api.tvmaze.com/shows/${id}?embed=episodes`).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(j=>{
   // Regular episodes only (specials have no number), in TVmaze order: season by season.
   const list=(Array.isArray(j?._embedded?.episodes)?j._embedded.episodes:[]).filter(x=>Number.isInteger(x?.season)&&x.season>0&&Number.isInteger(x.number)&&x.number>0).map(x=>[x.season,x.number,String(x.name||'').slice(0,160)]);
   showEps[id]={at:Date.now(),name:String(j?.name||'').slice(0,100),year:parseInt(j?.premiered,10)||0,ended:j?.status==='Ended',list};
-  showMemo.delete(id);parseMemo.clear();storeShows();scheduleRender();
- }).catch(e=>{console.warn('seen: TVmaze-Folgenliste '+id,e.message);setTimeout(()=>showAsked.delete(id),60000)});
+  showMemo.delete(id);
+ });
 }
 // A show's episodes, indexed. Shows that TVmaze splits by year (seasons 2007, 2008 …, e.g. Naruto Shippuden) are
 // counted straight through: "Folge 299", one list of 500.
@@ -318,9 +322,13 @@ function creatorShowsBlock(ck){
  const chips=list.map(x=>{
   const ix=showIndex(x.id),n=ix?own.filter(p=>parsePost(p)?.show===ix.id).length:0;
   const state=ix?`${n} ${n===1?'Post':'Posts'} erkannt`:'Folgenliste wird geladen …';
-  return `<span class="cshow"><span class="cshow-text"><b>${esc(x.name)}</b><small>${x.year?esc(x.year)+' · ':''}${state}</small></span><button class="cshow-remove" data-show-remove="${esc(x.id)}" data-creator="${esc(ck)}" aria-label="${esc(x.name)} entfernen" title="Entfernen">×</button></span>`;
+  return `<span class="cshow"><span class="cshow-text"><b>${esc(x.name)}</b><small>${x.year?esc(x.year)+' · ':''}${state}${x.auto?' · automatisch':''}</small></span><button class="cshow-remove" data-show-remove="${esc(x.id)}" data-creator="${esc(ck)}" aria-label="${esc(x.name)} entfernen" title="Falsch? Entfernen">×</button></span>`;
  }).join('');
- return `<section class="cshows" aria-labelledby="cshowsTitle"><div class="cshows-head"><span class="eyebrow" id="cshowsTitle">Serien dieses Creators</span><p>Nennt der Creator die Serie nicht im Titel (z. B. „Episode 12 "The Storm"“), erkennt seen. die Folgen an ihren Titeln. Wähle dafür hier seine Serien aus.</p></div><div class="cshows-list">${chips}<button class="cshow-add" data-show-add="${esc(ck)}">+ Serie hinzufügen</button></div></section>`;
+ // Shown only where it matters: the creator has picked shows, or posts that look like episodes without a series.
+ const open=demoMode?[]:unmatchedPosts(ck),busy=autoRunning===ck;
+ if(!list.length&&!open.length&&!busy)return '';
+ const note=busy?'Serien werden automatisch gesucht …':open.length?`${open.length} ${open.length===1?'Post':'Posts'} mit Folgentiteln noch ohne Serie. Fehlt eine Serie, füge sie hinzu.`:'Erkannt an den Folgentiteln in den Post-Titeln.';
+ return `<section class="cshows" aria-labelledby="cshowsTitle"><div class="cshows-head"><span class="eyebrow" id="cshowsTitle">Serien dieses Creators</span><p role="status">${esc(note)}</p></div><div class="cshows-list">${chips}<button class="cshow-add" data-show-add="${esc(ck)}">+ Serie hinzufügen</button></div></section>`;
 }
 function openShowPick(mode,query){
  showPick=mode;
@@ -350,15 +358,9 @@ function forgetShowFacts(name){
  try{localStorage.setItem(IMDB_KEY,JSON.stringify(imdbData));localStorage.setItem(POSTER_KEY,JSON.stringify(posterState))}catch{}
 }
 function pickShow(id,name,year){
- const m=showPick;if(!m)return;const pick={id:String(id),name,year:parseInt(year,10)||0};
- if(m.creator){
-  const list=Array.isArray(creatorShows[m.creator])?creatorShows[m.creator]:[];
-  // Two shows of the same name (Avatar 2005 and 2024) get the year added, so their series, posters and facts stay apart.
-  const taken=showPins[posterKey(name)];if(taken&&taken.id!==pick.id&&!list.some(x=>x.id===pick.id)){name=`${name} (${pick.year||pick.id})`;pick.name=name}
-  if(!list.some(x=>x.id===pick.id))creatorShows[m.creator]=[...list,pick].slice(0,20);
-  if(showPins[posterKey(name)]?.id!==pick.id)forgetShowFacts(name);
-  showPins[posterKey(name)]=pick;
- }else{
+ const m=showPick;if(!m)return;let pick={id:String(id),name,year:parseInt(year,10)||0};
+ if(m.creator){pick=addCreatorShow(m.creator,pick);name=pick.name;const st=showAuto[m.creator];if(st?.rejected)st.rejected=st.rejected.filter(x=>x!==pick.id),saveAuto()}
+ else{
   // The series page's show: also replaced in its creator's list, so its posts are matched against the new show.
   if(m.creator===undefined&&m.from&&m.ck){const list=creatorShows[m.ck];if(Array.isArray(list))creatorShows[m.ck]=list.map(x=>x.id===m.from?pick:x).filter((x,i,a)=>a.findIndex(y=>y.id===x.id)===i)}
   forgetShowFacts(m.name);showPins[posterKey(m.name)]=pick;
@@ -373,8 +375,117 @@ document.addEventListener('click',e=>{
  const add=e.target.closest('[data-show-add]');if(add)openShowPick({creator:add.dataset.showAdd},'');
  const fix=e.target.closest('[data-show-fix]');if(fix)openShowPick({name:fix.dataset.showFix,ck:fix.dataset.creator,from:fix.dataset.from||''},fix.dataset.showFix);
  const rm=e.target.closest('[data-show-remove]');
- if(rm){const ck=rm.dataset.creator,list=creatorShows[ck];if(Array.isArray(list)){creatorShows[ck]=list.filter(x=>x.id!==rm.dataset.showRemove);if(!creatorShows[ck].length)delete creatorShows[ck];parseMemo.clear();storeShows();render()}}
+ if(rm){
+  const ck=rm.dataset.creator,id=rm.dataset.showRemove,list=creatorShows[ck];
+  if(Array.isArray(list)){
+   // A removed show is not found again automatically.
+   const st=showAuto[ck]||(showAuto[ck]={at:0,tried:[],rejected:[]});st.rejected=Array.isArray(st.rejected)?st.rejected:[];if(!st.rejected.includes(id))st.rejected.push(id);saveAuto();
+   creatorShows[ck]=list.filter(x=>x.id!==id);if(!creatorShows[ck].length)delete creatorShows[ck];parseMemo.clear();storeShows();render();
+  }
+ }
 });
+// Adds a show to a creator's list and pins its name. Two shows of the same name (Avatar 2005 and 2024) get the
+// year added, so their series, posters and facts stay apart. Returns the show as stored.
+function addCreatorShow(ck,pick,auto){
+ const list=Array.isArray(creatorShows[ck])?creatorShows[ck]:[],had=list.find(x=>x.id===pick.id);if(had)return had;
+ pick={...pick,...(auto?{auto:true}:{})};
+ const taken=showPins[posterKey(pick.name)];if(taken&&taken.id!==pick.id)pick.name=`${pick.name} (${pick.year||pick.id})`;
+ creatorShows[ck]=[...list,pick].slice(0,20);
+ if(showPins[posterKey(pick.name)]?.id!==pick.id)forgetShowFacts(pick.name);
+ showPins[posterKey(pick.name)]={id:pick.id,name:pick.name,year:pick.year};
+ return pick;
+}
+
+// ── Finding a creator's shows automatically ──
+// Posts whose titles name no series but quote episode titles ('Episode 1-4 "The Boy In The Iceberg", …'): the titles
+// are searched on the English Wikipedia, whose results name the show ("List of Vinland Saga episodes",
+// "Naruto: Shippuden season 14", "Pilot (The Office)"). Each candidate is checked on TVmaze and only added when its
+// episode list really holds the creator's titles (with fitting episode numbers) in at least two posts, or in one post
+// with two titles. Only episode titles go to Wikipedia, only show names to TVmaze. Each post is tried once.
+const AUTO_KEY='seen-show-auto-v1';let showAuto=readStore(AUTO_KEY),autoRunning='',autoTimer=0;
+function saveAuto(){try{localStorage.setItem(AUTO_KEY,JSON.stringify(showAuto))}catch{}}
+const quotesOf=t=>[...String(t||'').matchAll(QUOTED)].map(m=>m[1].trim()).filter(q=>q.length>1);
+// A creator's posts (seen, saved or in the feed) that look like episodes but belong to no series yet.
+function unmatchedPosts(ck){
+ const all=new Map();for(const p of data())if(keyOf(p)===ck&&(p.seen||p.saved))all.set(p.id,p);for(const fp of feedPosts())if(keyOf(fp)===ck&&!all.has(fp.id))all.set(fp.id,fp);
+ return [...all.values()].filter(p=>quotesOf(p.title).length&&titleNumbers(p.title).length&&!parsePost(p));
+}
+// How many of a title's quoted episode titles a show has; 0 unless one of them fits the title's episode number.
+function showEvidence(title,ix){
+ const t=String(title||''),cut=t.search(/["“”„«»]/),nums=titleNumbers(cut>=0?t.slice(0,cut):t);let n=0,fits=!nums.length;
+ for(const q of quotesOf(t)){const l=ix.exact.get(exactTitle(q))||ix.loose.get(looseTitle(q));if(l){n++;if(l.some(i=>nums.includes(i+1)||nums.includes(ix.list[i][1])))fits=true}}
+ return fits?n:0;
+}
+// Show names in Wikipedia page titles.
+function showNamesFrom(page){
+ let m,n='';
+ if((m=page.match(/^List of (.+?) episodes$/i)))n=m[1];
+ else if((m=page.match(/^(.+?) \(?season \d+\)?$/i)))n=m[1];
+ else if((m=page.match(/^.+ \(([^()]+)\)$/))&&!/\b(?:series|film|season|character|band|album|song|novel|comics?|manga|game|play|musical)\b/i.test(m[1]))n=m[1];
+ n=n.replace(/\s*\([^()]*\b(?:TV series|anime|series)\)$/i,'').trim();
+ return n.length>1?[n]:[];
+}
+const getJSON=url=>fetch(url).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()});
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+function scheduleAutoShows(){
+ if(demoMode||autoRunning||autoTimer)return;
+ autoTimer=setTimeout(()=>{autoTimer=0;
+  const creators=new Set();for(const p of data())if(p.seen)creators.add(keyOf(p));
+  for(const ck of creators){
+   const tried=new Set(showAuto[ck]?.tried||[]),fresh=unmatchedPosts(ck).filter(p=>!tried.has(p.id));
+   if(fresh.length){findShows(ck,fresh);return}
+  }
+ },2500);
+}
+async function findShows(ck,fresh){
+ autoRunning=ck;if(activeCreator===ck)scheduleRender();
+ const st=showAuto[ck]||(showAuto[ck]={at:0,tried:[],rejected:[]}),before=new Set(Object.keys(showEps)),added=[];
+ st.tried=Array.isArray(st.tried)?st.tried:[];st.rejected=Array.isArray(st.rejected)?st.rejected:[];
+ try{
+  // Up to 8 posts per run, seen ones first; candidates counted over all of them.
+  const probe=fresh.sort((a,b)=>(b.seen?1:0)-(a.seen?1:0)).slice(0,8),names=new Map();
+  for(const p of probe){
+   const qs=quotesOf(p.title).slice(0,4),longest=[...qs].sort((a,b)=>b.length-a.length)[0];
+   for(const query of [qs.map(q=>`"${q}"`).join(' ')+' episodes',`"${longest}" episodes`]){
+    let found=[];try{found=(await getJSON('https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch='+encodeURIComponent(query.slice(0,300))))?.query?.search?.map(x=>String(x.title))||[]}catch(e){console.warn('seen: Wikipedia',e.message)}
+    const shows=found.flatMap(showNamesFrom);for(const n of shows)names.set(n,(names.get(n)||0)+1);
+    await pause(200);if(shows.length||qs.length<2)break;
+   }
+  }
+  // TVmaze: the first three hits for the six most named candidates, each checked against all unmatched posts.
+  const evidence=unmatchedPosts(ck),cands=new Map();
+  for(const [n] of [...names].sort((a,b)=>b[1]-a[1]).slice(0,6)){
+   let hits=[];try{hits=(await getJSON('https://api.tvmaze.com/search/shows?q='+encodeURIComponent(n.slice(0,100))))||[]}catch(e){console.warn('seen: TVmaze-Suche',e.message)}
+   for(const h of hits.slice(0,3)){const s=h?.show;if(Number.isInteger(s?.id)&&!cands.has(String(s.id))&&!st.rejected.includes(String(s.id)))cands.set(String(s.id),{id:String(s.id),name:String(s.name).slice(0,100),year:parseInt(s.premiered,10)||0})}
+   await pause(200);
+  }
+  const scored=[];
+  for(const c of cands.values()){
+   if(!showEps[c.id])try{await fetchShow(c.id);await pause(200)}catch(e){console.warn('seen: TVmaze-Folgenliste',e.message);continue}
+   const ix=showIndex(c.id);if(!ix)continue;const cover=new Map();
+   for(const p of evidence){const n=showEvidence(p.title,ix);if(n)cover.set(p.id,n)}
+   if(cover.size)scored.push({c,cover});
+  }
+  // The show that explains most posts first; another one only for posts not explained yet.
+  scored.sort((a,b)=>b.cover.size-a.cover.size||[...b.cover.values()].reduce((x,y)=>x+y,0)-[...a.cover.values()].reduce((x,y)=>x+y,0));
+  const done=new Set(Object.values(creatorShows[ck]||[]).map(x=>x.id)),covered=new Set();
+  for(const {c,cover} of scored){
+   const ids=[...cover.keys()].filter(id=>!covered.has(id));
+   if(!(ids.length>=2||(ids.length===1&&cover.get(ids[0])>=2)))continue;
+   ids.forEach(id=>covered.add(id));if(done.has(c.id))continue;
+   added.push(addCreatorShow(ck,c,true).name);done.add(c.id);
+  }
+ }catch(e){console.warn('seen: Seriensuche',e.message)}
+ finally{
+  // Episode lists of shows that were checked but not taken are not kept.
+  const keep=new Set(Object.values(showPins).map(x=>String(x.id)));
+  for(const id of Object.keys(showEps))if(!before.has(id)&&!keep.has(id)){delete showEps[id];showMemo.delete(id)}
+  st.at=Date.now();st.tried=[...new Set([...st.tried,...fresh.slice(0,8).map(p=>p.id)])].slice(-1500);
+  saveAuto();parseMemo.clear();storeShows();autoRunning='';
+  if(added.length)toast('Serie erkannt: '+added.join(', '));
+  scheduleRender();
+ }
+}
 // Series posters from TVmaze, delivered by the userscript and cached in IndexedDB as "poster:<name>".
 // While a poster is missing (or none exists) the latest episode thumbnail stays visible.
 const POSTER_KEY='seen-posters-v1',posterAsked=new Set();let posterState={};
@@ -729,6 +840,7 @@ function render(){
  // IMDb links on the series page, and the "finished" state for every series card.
  for(const s of series)requestImdb(s.name);
  for(const pin of Object.values(showPins))loadShow(pin?.id);
+ scheduleAutoShows();
  $('#navCount').textContent=a.filter(p=>p.seen).length;$('#savedCount').textContent=a.filter(p=>p.saved).length;$('#seriesCount').textContent=series.length;
  $('#demoBanner').hidden=!demoMode;$('#demo').hidden=demoMode;
  $('#home').hidden=!home;$('#browse').hidden=home;
