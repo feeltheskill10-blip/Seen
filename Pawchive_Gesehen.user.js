@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.20.0
+// @version      2.20.1
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -426,9 +426,9 @@ if(DASHBOARDS.includes(location.origin)){
     const followed=new Set(snapshot().filter(p=>p.seen).map(p=>p.service+'/'+p.creatorId));
     for(const q of queries.slice(0,40)){
       if(!q||typeof q.creator!=='string'||!followed.has(q.creator)||typeof q.name!=='string')continue;
-      // q: what to search for instead of the series name (the missing episode's title, for creators whose titles name no series).
-      const name=q.name.trim().slice(0,100),query=typeof q.q==='string'&&q.q.trim().length>1?q.q.trim().slice(0,100):name,key=SEARCH+q.creator+'|'+query.toLowerCase();
-      if(name.length<2||searchQueue.some(x=>x.key===key))continue;
+      // name "*": all of the creator's posts (for creators whose titles name no series; the dashboard matches them by episode titles).
+      const name=q.name.trim().slice(0,100),query=name,key=SEARCH+q.creator+'|'+query.toLowerCase();
+      if((name.length<2&&name!=='*')||searchQueue.some(x=>x.key===key))continue;
       const cached=GM_getValue(key,null);
       if(!q.force&&cached&&Date.now()-(cached.fetchedAt||0)<SEARCH_TTL){send('SEARCH_STATUS',{creator:q.creator,name,state:'cached',hits:cached.posts?.length||0,at:cached.fetchedAt});continue}
       searchQueue.push({key,creator:q.creator,name,query});send('SEARCH_STATUS',{creator:q.creator,name,state:'queued'});
@@ -444,7 +444,7 @@ if(DASHBOARDS.includes(location.origin)){
         // Page through all results (long shows easily exceed 200 posts); results are saved after every page
         // so the dashboard fills up while the search is still running.
         for(let page=0;page<25;page++){
-          const doc=await profileHTML(`https://pawchive.pw/${service}/user/${creatorId}?q=${encodeURIComponent(job.query||job.name)}${page?'&o='+page*50:''}`);
+          const doc=await profileHTML(`https://pawchive.pw/${service}/user/${creatorId}?${job.query==='*'?'':'q='+encodeURIComponent(job.query)}${page?'&o='+page*50:''}`);
           const cards=doc.querySelectorAll('article.post-card').length;found.push(...parseFeed(doc,service,creatorId));
           GM_setValue(job.key,{fetchedAt:Date.now(),creator:job.creator,posts:found.slice(0,1250)});publishFeeds();
           send('SEARCH_STATUS',{creator:job.creator,name:job.name,state:'running',hits:found.length});
@@ -608,7 +608,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.20.0');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.20.1');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -620,7 +620,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names,m.pins);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names,m.pins);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.20.0'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.20.1'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}

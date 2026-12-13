@@ -291,27 +291,24 @@ let lastSeriesSearch='';
 const searchStatus=new Map(),searchKey=(creator,name)=>creator+'|'+String(name).toLowerCase();
 window.addEventListener('seen-search-status',e=>{const st=e.detail;if(!st?.creator)return;searchStatus.set(searchKey(st.creator,st.name),st);if(view==='series'||activeSeries)scheduleRender()});
 function searchNote(s,side=false){
- const creator=keyOf(s.ref),st=searchStatus.get(searchKey(creator,s.name)),mins=st?.at?Math.max(1,Math.round((Date.now()-st.at)/60000)):0,ago=mins<60?mins+' Min.':Math.round(mins/60)+' Std.';
+ const creator=keyOf(s.ref),sname=searchQuery(s).name||s.name,st=searchStatus.get(searchKey(creator,sname)),mins=st?.at?Math.max(1,Math.round((Date.now()-st.at)/60000)):0,ago=mins<60?mins+' Min.':Math.round(mins/60)+' Std.';
  const busy=st&&(st.state==='queued'||st.state==='running'),running=busy?`Das Skript sucht gerade auf Pawchive …${st.hits?` ${st.hits} Treffer bisher`:''}`:'';
  const text=side
   ?(!st?'Durchsucht alle Posts dieses Creators nach der Serie.':busy?running:st.state==='done'?`Zuletzt gesucht: gerade eben, ${st.hits} Treffer.`:st.state==='cached'?`Zuletzt gesucht vor ${ago}, ${st.hits} Treffer.`:`Suche fehlgeschlagen: ${st.message||'unbekannter Fehler'}.`)
   :(!st?'Die Suche auf Pawchive wird angefragt …':busy?running:st.state==='done'?`Suche abgeschlossen: ${st.hits} Treffer, die fehlenden Folgen waren nicht dabei.`:st.state==='cached'?`Letzte Suche vor ${ago} mit ${st.hits} Treffern, die fehlenden Folgen waren nicht dabei.`:`Suche fehlgeschlagen: ${st.message||'unbekannter Fehler'}.`);
- return `<span class="ep-search-text">${esc(text)}</span>${busy?'':`<button class="row-refresh" data-search-force data-creator="${esc(creator)}" data-name="${esc(s.name)}"${s.show&&searchQuery(s).q?` data-q="${esc(searchQuery(s).q)}"`:''}>${icon('search')}<span>${side?'Weitere Folgen suchen':'Jetzt neu suchen'}</span></button>`}`;
+ return `<span class="ep-search-text">${esc(text)}</span>${busy?'':`<button class="row-refresh" data-search-force data-creator="${esc(creator)}" data-name="${esc(sname)}">${icon('search')}<span>${side?'Weitere Folgen suchen':'Jetzt neu suchen'}</span></button>`}`;
 }
 function requestSeriesSearch(series){
  if(demoMode)return;
  // Finished series need no search for a "next" episode that doesn't exist.
- const queries=series.filter(s=>(!s.next.p||s.jump||s.startsLate||s.gaps.some(g=>!g.p))&&!seriesComplete(s)).map(s=>({creator:keyOf(s.ref),name:s.name,...searchQuery(s)})).filter(q=>q.q!==''),signature=JSON.stringify(queries);
+ const queries=series.filter(s=>(!s.next.p||s.jump||s.startsLate||s.gaps.some(g=>!g.p))&&!seriesComplete(s)).map(s=>({creator:keyOf(s.ref),name:s.name,...searchQuery(s)})).filter((q,i,a)=>a.findIndex(x=>x.creator===q.creator&&x.name===q.name)===i),signature=JSON.stringify(queries);
  if(!queries.length||signature===lastSeriesSearch)return;
  lastSeriesSearch=signature;window.dispatchEvent(new CustomEvent('seen-series-search',{detail:queries}));
 }
-// Series found by episode titles are searched on Pawchive by the title of the missing episode, since the creator's
-// titles don't name the series. {} = search by series name; q '' = nothing to search for.
+// Series found by episode titles (their titles name no series) are filled from all of the creator's posts.
 function searchQuery(s){
- if(!s.show)return {};
- const ep=!s.next.p?s.next:s.gaps.find(g=>!g.p)||(s.jump?followingEp(s.name,s.last,s.noSeason):null);
- // Only the part after the last colon: "Book One: Water - Chapter Ten: Jet" is searched as "Jet".
- return {q:showEpisodeName(s,ep).split(/:\s+/).pop().trim().slice(0,100)};
+ // Their titles name no series: the script loads all of the creator's posts instead ("*"), one run for all such series.
+ return s.show?{name:'*'}:{};
 }
 
 // ── Picking TVmaze shows: "Serien dieses Creators" on the creator page, "Falsche Serie? Ändern" on a series page ──
@@ -925,7 +922,7 @@ document.addEventListener('click',e=>{
  if(b.dataset.scroll){const track=b.closest('.row').querySelector('.row-track');track.scrollBy({left:Number(b.dataset.scroll)*track.clientWidth*.85,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}
  if(b.hasAttribute('data-jump-current'))scrollToCurrent(true);
  if(b.dataset.season)document.getElementById('season-'+b.dataset.season)?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
- if(b.hasAttribute('data-search-force')){const creator=b.dataset.creator,name=b.dataset.name;searchStatus.set(searchKey(creator,name),{creator,name,state:'queued'});window.dispatchEvent(new CustomEvent('seen-series-search',{detail:[{creator,name,force:true,...(b.dataset.q?{q:b.dataset.q}:{})}]}));render()}
+ if(b.hasAttribute('data-search-force')){const creator=b.dataset.creator,name=b.dataset.name;searchStatus.set(searchKey(creator,name),{creator,name,state:'queued'});window.dispatchEvent(new CustomEvent('seen-series-search',{detail:[{creator,name,force:true}]}));render()}
  if(b.hasAttribute('data-refresh-feeds')){window.dispatchEvent(new CustomEvent('seen-feed-refresh'));toast('Suche auf Pawchive nach neuen Posts …')}
  if(b.dataset.action){const p=data().find(p=>p.id===b.dataset.id)||(!demoMode&&adoptFeedPost(b.dataset.id));if(!p)return;undoState={before:{...p},demo:demoMode};p[b.dataset.action]=!p[b.dataset.action];p.updatedAt=new Date().toISOString();if(b.dataset.action==='seen'){p.seenAt=p.seen?p.updatedAt:null;if(p.seen)p.saved=false}if(!demoMode){save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}))}if(activeSeries&&b.dataset.action==='seen'&&p.seen)seriesAdvance=p.id;render();toast(b.dataset.action==='saved'?(p.saved?'Für später gemerkt':'Aus der Merkliste entfernt'):(p.seen?'Als gesehen markiert':'Als ungesehen markiert'),true)}
  if(b.hasAttribute('data-close'))b.closest('dialog').close();
@@ -950,7 +947,7 @@ if(PROXY_ONLY){$('#backup').hidden=true;$('#backupSetup').hidden=true}
 $('#backup').onclick=()=>{const blob=new Blob([backupJSON()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=demoMode?'seen-demo.json':'seen-backup.json';a.click();backupDone();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#addForm').onsubmit=e=>{e.preventDefault();if(demoMode){toast('Bitte zuerst die Demo schließen.');return}const f=new FormData(e.target),info=urlInfo(f.get('url'));if(!info){toast('Bitte eine gültige Pawchive-Post-URL verwenden.');return}const old=posts.find(p=>p.id===info.id),p={...old,...info,title:f.get('title').trim()||`Post ${info.postId}`,creator:f.get('creator').trim()||`Creator ${info.creatorId}`,seen:f.has('seen'),saved:!f.has('seen'),updatedAt:new Date().toISOString(),seenAt:f.has('seen')?new Date().toISOString():null};posts=posts.filter(x=>x.id!==p.id).concat(p);save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}));e.target.reset();$('#add').close();render();toast('Post gespeichert')};
 
-let script='';fetch('Pawchive_Gesehen.user.js?v=2.20.0',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
+let script='';fetch('Pawchive_Gesehen.user.js?v=2.20.1',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
 // Script update: the connected script's version (sent on READY) against the one published next to this dashboard.
 let connectedVersion='';
 const olderVersion=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);return false};
