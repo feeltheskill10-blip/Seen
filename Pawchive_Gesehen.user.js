@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.20.1
+// @version      2.21.0
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -529,6 +529,17 @@ if(DASHBOARDS.includes(location.origin)){
   // pins: TVmaze show IDs you picked in the dashboard per series name; such a show is looked up by ID, not by name.
   const pinOf=(pins,key)=>{const v=Number(pins&&typeof pins==='object'?pins[key]:0);return Number.isInteger(v)&&v>0&&v<1e8?v:0};
   const tvmazeById=id=>tvmazeJSON('https://api.tvmaze.com/shows/'+id);
+  // Previous / next episode per post, worked out by the dashboard's Serien tab; shown on post pages (episodeNav).
+  function saveNav(nav){
+    if(!nav||typeof nav!=='object')return;const out={};let n=0;
+    const idOk=s=>typeof s==='string'&&s.length<200&&/^[\w-]+\/[^\/\s]+\/[^\/\s]+$/.test(s),txt=(s,l)=>typeof s==='string'?s.slice(0,l):'';
+    for(const [id,v] of Object.entries(nav)){
+      if(++n>30000)break;if(!idOk(id)||!v||typeof v!=='object')continue;const o={n:txt(v.n,100),q:txt(v.q,100)};
+      if(Array.isArray(v.p)&&idOk(v.p[0]))o.p=[v.p[0],txt(v.p[1],60)];if(Array.isArray(v.x)&&idOk(v.x[0]))o.x=[v.x[0],txt(v.x[1],60)];if(typeof v.w==='string')o.w=txt(v.w,60);
+      out[id]=o;
+    }
+    GM_setValue(NAV_KEY,{at:Date.now(),nav:out});try{navCache.k=''}catch{}
+  }
   function queueImdb(names,pins){
     if(!Array.isArray(names))return;
     for(const raw of names.slice(0,20)){
@@ -608,7 +619,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.20.1');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.21.0');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -619,8 +630,9 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_DESCRIPTIONS'&&linked)queueDescriptions(m.ids);
       if(m.type==='GET_POSTERS'&&linked)queuePosters(m.names,m.pins);
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names,m.pins);
+      if(m.type==='SET_NAV'&&linked)saveNav(m.nav);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.20.1'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.21.0'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
@@ -916,10 +928,18 @@ function creatorPosts(service,creatorId){
  }
  return out;
 }
-let navCache={k:'',at:0,info:null};
+let navCache={k:'',at:0,info:null};const NAV_KEY='paw-nav-v1';
 // Previous and next episode of the same series for post k (cached for 15 s, scans run often).
+// First from the dashboard's Serien tab (same order and labels as there, also for creators whose titles name no
+// series); posts it doesn't know yet are worked out from the titles here.
 function episodeInfo(k){
  if(navCache.k===k&&Date.now()-navCache.at<15000)return navCache.info;
+ const nav=GM_getValue(NAV_KEY,null)?.nav?.[k];
+ if(nav){
+  const [service,creatorId]=k.split('/'),step=x=>x?{id:x[0],label:x[1]}:null;
+  const info={name:nav.n,query:nav.q,service,creatorId,prev:step(nav.p),next:step(nav.x),want:!nav.x&&nav.w?{label:nav.w}:null};
+  navCache={k,at:Date.now(),info};return info;
+ }
  const [service,creatorId]=k.split('/'),title=GM_getValue(M+k,{}).title||document.querySelector('.post__title,h1')?.textContent||'';
  const cur=parseEpisodes(title.trim().replace(/\s+/g,' '));let info=null;
  if(cur&&cur.eps.length){
@@ -952,7 +972,7 @@ function episodeNav(k){
  let host=document.getElementById('paw-epnav-host');
  const anchor=document.getElementById('paw-seen-detail'),info=k&&anchor?episodeInfo(k):null;
  if(!info){host?.remove();return}
- const signature=JSON.stringify([k,info.prev?.id,info.next?.id]);
+ const signature=JSON.stringify([k,info.prev?.id,info.next?.id,info.prev?.label,info.next?.label,info.want?.label]);
  if(host&&host.isConnected&&host.previousElementSibling===anchor&&host.dataset.sig===signature)return;
  if(!host){
   host=document.createElement('div');host.id='paw-epnav-host';host.attachShadow({mode:'open'});
@@ -961,10 +981,11 @@ function episodeNav(k){
  }
  if(host.previousElementSibling!==anchor)anchor.after(host);
  host.dataset.sig=signature;host.style.setProperty('--seen',getComputedStyle(document.documentElement).getPropertyValue('--paw-seen-color')||'#5ee08f');
- const codes=x=>escHtml(x.eps.map(epCode).join(' & ')),search=`https://pawchive.pw/${info.service}/user/${info.creatorId}?q=${encodeURIComponent(info.name)}`;
+ // Labels from the dashboard as they are ("Folge 299 bis 301"); a series without its name in the titles is searched on the whole profile.
+ const codes=x=>escHtml(x.label??x.eps.map(epCode).join(' & ')),query=info.query??info.name,search=`https://pawchive.pw/${info.service}/user/${info.creatorId}${query?'?q='+encodeURIComponent(query):''}`;
  host.shadowRoot.innerHTML=`<style>${navCss}</style><nav class="nav" aria-label="Folgen: ${escHtml(info.name)}">
 ${info.prev?`<a class="btn" href="${postUrl(info,info.prev)}" title="Vorherige Folge">◀ ${codes(info.prev)}</a>`:''}
-${info.next?`<a class="btn next" href="${postUrl(info,info.next)}" title="Nächste Folge (Taste N) · Taste G markiert als gesehen">Nächste: ${codes(info.next)} ▶</a>`:info.want?`<a class="btn missing" href="${search}" title="Auf Pawchive nach der Serie suchen">${escHtml(epCode(info.want))} noch nicht gefunden · Suchen</a>`:`<span class="btn done" title="Letzte Folge der Serie">Finale ✓</span>`}</nav>`;
+${info.next?`<a class="btn next" href="${postUrl(info,info.next)}" title="Nächste Folge (Taste N) · Taste G markiert als gesehen">Nächste: ${codes(info.next)} ▶</a>`:info.want?`<a class="btn missing" href="${search}" title="Auf Pawchive nach der Serie suchen">${escHtml(info.want.label??epCode(info.want))} noch nicht gefunden · Suchen</a>`:`<span class="btn done" title="Letzte Folge der Serie">Finale ✓</span>`}</nav>`;
 }
 // Shortcuts on post pages: N opens the next episode, G toggles "gesehen". Ignored while typing.
 addEventListener('keydown',e=>{

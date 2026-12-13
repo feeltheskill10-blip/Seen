@@ -43,6 +43,7 @@
       // Re-request images that were asked for before the script answered (or after it reloaded).
       if(wantedImages.size)send('GET_IMAGES',{urls:[...wantedImages]});
       if(seriesQueries)send('SERIES_SEARCH',{queries:seriesQueries});
+      if(navData)send('SET_NAV',{nav:navData});
       if(wantedDescriptions.size)send('GET_DESCRIPTIONS',{ids:[...wantedDescriptions]});
       if(wantedPosters.size)send('GET_POSTERS',{names:[...wantedPosters],pins:pinIds()});
       if(wantedImdb.size)send('GET_IMDB',{names:[...wantedImdb],pins:pinIds()});
@@ -97,6 +98,9 @@
   });
   window.addEventListener('seen-feed-refresh',()=>{if(connected)send('REFRESH_FEEDS')});
   window.addEventListener('seen-backup-done',()=>{if(connected)send('BACKUP_DONE')});
+  // Previous / next episode per post, from the Serien tab (app.js); kept for reconnects.
+  let navData=null;
+  window.addEventListener('seen-nav',event=>{if(!event.detail||typeof event.detail!=='object')return;navData=event.detail;if(connected)send('SET_NAV',{nav:navData})});
   let seriesQueries=null;
   // Picked TVmaze shows per series name (app.js): the script then looks the show up by its ID, not by name.
   const pinIds=()=>{try{return Object.fromEntries(Object.entries(showPins).map(([k,v])=>[k,Number(v?.id)||0]).filter(([,id])=>id>0))}catch{return {}}};
@@ -124,7 +128,7 @@
       connected=false;seeded=false;transport=null;
       state(document.documentElement.getAttribute('data-paw-seen-bridge')
         ? 'Auto-Sync: Verbindung wird erneut aufgebaut …'
-        : 'Auto-Sync: Skript 2.20.1 einrichten');
+        : 'Auto-Sync: Skript 2.21.0 einrichten');
       send('HELLO');
     }
     for(const [id,item] of pending){
@@ -135,7 +139,7 @@
     }
   }
   document.getElementById('refreshImages').addEventListener('click',()=>{
-    if(!connected){document.getElementById('imageStatus').textContent='Bitte zuerst Skript 2.20.1 aktivieren und beide Seiten neu laden.';return}
+    if(!connected){document.getElementById('imageStatus').textContent='Bitte zuerst Skript 2.21.0 aktivieren und beide Seiten neu laden.';return}
     document.getElementById('imageStatus').textContent='Bildabfrage wird gestartet …';
     send('ENRICH_IMAGES');
   });

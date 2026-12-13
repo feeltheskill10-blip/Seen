@@ -310,6 +310,31 @@ function requestSeriesSearch(series){
  if(!queries.length||signature===lastSeriesSearch)return;
  lastSeriesSearch=signature;window.dispatchEvent(new CustomEvent('seen-series-search',{detail:queries}));
 }
+// Previous / next episode for every post of every series, exactly as the Serien tab orders and labels them.
+// Sent to the script, which shows them as buttons on Pawchive's post pages ("◀ 1×1 & 1×2", "Nächste: 1×5 & 1×6 ▶").
+// w: the missing next episode when no later post is known; '' after the finale.
+let lastNavSig='';
+function sendNav(series){
+ if(demoMode)return;
+ const nav={};
+ for(const s of series){
+  const byPost=new Map();
+  for(const ep of s.eps.values()){const id=epId(ep.s,ep.e),c=byPost.get(ep.p.id)||{p:ep.p,lo:id,hi:id};c.lo=Math.min(c.lo,id);c.hi=Math.max(c.hi,id);byPost.set(ep.p.id,c)}
+  const list=[...byPost.values()].sort((a,b)=>a.lo-b.lo),d=showInfo(s.name),final=(!s.noSeason||d?.abs)&&d?.ended&&d.final?epId(d.final.s,d.final.e):0;
+  const label=c=>(postEpisodes(c.p,s.noSeason)||epLabel({s:Math.floor(c.lo/1000),e:c.lo%1000},s.noSeason)).slice(0,60);
+  list.forEach((c,i)=>{
+   const prev=list[i-1],next=list[i+1],o={n:String(s.name).slice(0,100),q:s.show?'':String(s.name).slice(0,100)};
+   if(prev)o.p=[prev.p.id,label(prev)];
+   if(next)o.x=[next.p.id,label(next)];
+   else o.w=final&&c.hi>=final?'':epLabel(followingEp(s.name,{s:Math.floor(c.hi/1000),e:c.hi%1000},s.noSeason),s.noSeason);
+   nav[c.p.id]=o;
+  });
+ }
+ const sig=JSON.stringify(nav);if(sig===lastNavSig)return;lastNavSig=sig;
+ // After startup: the first render runs before sync.js listens.
+ const fire=()=>window.dispatchEvent(new CustomEvent('seen-nav',{detail:nav}));
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fire,{once:true});else fire();
+}
 // Series found by episode titles (their titles name no series) are filled from all of the creator's posts.
 function searchQuery(s){
  // Their titles name no series: the script loads all of the creator's posts instead ("*"), one run for all such series.
@@ -837,7 +862,7 @@ function render(){
  clearTimeout(renderTimer);
  const a=data(),home=view==='all'&&!activeCreator&&!activeSeries,series=buildSeries(a);
  seriesByPost=new Map();seriesOfPost=new Map();for(const s of series)for(const ep of s.eps.values()){seriesByPost.set(ep.p.id,s.name);seriesOfPost.set(ep.p.id,s)}
- updateNotifs(series);
+ updateNotifs(series);sendNav(series);
  requestSeriesSearch(series);requestPosters(series);
  // IMDb links on the series page, and the "finished" state for every series card.
  for(const s of series)requestImdb(s.name);
@@ -952,7 +977,7 @@ if(PROXY_ONLY){$('#backup').hidden=true;$('#backupSetup').hidden=true}
 $('#backup').onclick=()=>{const blob=new Blob([backupJSON()],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=demoMode?'seen-demo.json':'seen-backup.json';a.click();backupDone();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('#addForm').onsubmit=e=>{e.preventDefault();if(demoMode){toast('Bitte zuerst die Demo schließen.');return}const f=new FormData(e.target),info=urlInfo(f.get('url'));if(!info){toast('Bitte eine gültige Pawchive-Post-URL verwenden.');return}const old=posts.find(p=>p.id===info.id),p={...old,...info,title:f.get('title').trim()||`Post ${info.postId}`,creator:f.get('creator').trim()||`Creator ${info.creatorId}`,seen:f.has('seen'),saved:!f.has('seen'),updatedAt:new Date().toISOString(),seenAt:f.has('seen')?new Date().toISOString():null};posts=posts.filter(x=>x.id!==p.id).concat(p);save();window.dispatchEvent(new CustomEvent('seen-local-change',{detail:p}));e.target.reset();$('#add').close();render();toast('Post gespeichert')};
 
-let script='';fetch('Pawchive_Gesehen.user.js?v=2.20.1',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
+let script='';fetch('Pawchive_Gesehen.user.js?v=2.21.0',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.text()}).then(s=>{script=s;$('#scriptCode').value=s;updateCheck()}).catch(()=>{$('#scriptCode').value='Skript konnte nicht geladen werden. Bitte Seite neu laden.'});$('#copyScript').onclick=async()=>{if(!script){toast('Das Skript lädt noch.');return}try{await navigator.clipboard.writeText(script);toast('Vollständiger Code kopiert')}catch{$('#scriptCode').closest('details').open=true;$('#scriptCode').select();toast('Bitte den markierten Code mit Strg+C kopieren.')}};window.addEventListener('storage',e=>{if(e.key===KEY){try{const value=JSON.parse(e.newValue||'[]');if(Array.isArray(value)){posts=value;render()}}catch{}}});
 // Script update: the connected script's version (sent on READY) against the one published next to this dashboard.
 let connectedVersion='';
 const olderVersion=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);return false};
