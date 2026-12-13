@@ -170,17 +170,22 @@ function fetchShow(id){
 }
 // A show's episodes, indexed. Shows that TVmaze splits by year (seasons 2007, 2008 …, e.g. Naruto Shippuden) are
 // counted straight through: "Folge 299", one list of 500.
+// Episodes in several parts: TVmaze writes "The Boiling Rock, Part 1", "The Day of Black Sun, Part 1: The Invasion",
+// "Pilot (1)"; creators often write "The Boiling Rock", "The Boiling Rock Part 1 & 2" or "The Day of Black Sun (Part 1)".
+// partBase cuts the part from "Part 1" (or "(1)") on; such a title then finds all parts, the episode numbers pick the right one.
+const partBase=t=>{const s=String(t||''),b=s.replace(/[\s,:(\-–]*\(?\s*(?:part|pt\.?|teil)\s*(?:\d+|one|two|three|four|i{1,3}|iv)\b.*$/i,'').replace(/\s*\(\d\)(?:\s*:.*)?$/,'').trim();return b!==s.trim()&&b.length>2?b:''};
+function findTitle(ix,q){return ix.loose.get(looseTitle(q))||ix.multi?.get(looseTitle(partBase(q)||q))}
 function showIndex(id){
  id=String(id||'');const d=showEps[id];if(!d||!Array.isArray(d.list)||!d.list.length)return null;if(showMemo.has(id))return showMemo.get(id);
- const abs=d.list.some(x=>x[0]>=1900),exact=new Map(),loose=new Map(),seasons={},put=(m,k,i)=>{if(k){if(!m.has(k))m.set(k,[]);if(!m.get(k).includes(i))m.get(k).push(i)}};
+ const abs=d.list.some(x=>x[0]>=1900),exact=new Map(),loose=new Map(),multi=new Map(),seasons={},put=(m,k,i)=>{if(k){if(!m.has(k))m.set(k,[]);if(!m.get(k).includes(i))m.get(k).push(i)}};
  // Also every part after a colon: TVmaze lists "Book One: Water - Chapter Twelve: The Storm", creators write "The Storm".
  d.list.forEach((x,i)=>{
   const parts=String(x[2]).split(/:\s+/),names=new Set(parts.map((_,j)=>parts.slice(j).join(': ')));
-  for(const n of names){put(exact,exactTitle(n),i);put(loose,looseTitle(n),i)}
+  for(const n of names){put(exact,exactTitle(n),i);put(loose,looseTitle(n),i);const b=partBase(n);if(b)put(multi,looseTitle(b),i)}
   seasons[x[0]]=Math.max(seasons[x[0]]||0,x[1]);
  });
  const last=d.list[d.list.length-1];
- const o={id,name:d.name,year:d.year,abs,list:d.list,exact,loose,ended:!!d.ended,seasons:abs?{1:d.list.length}:seasons,final:d.ended?(abs?{s:1,e:d.list.length}:{s:last[0],e:last[1]}):null};
+ const o={id,name:d.name,year:d.year,abs,list:d.list,exact,loose,multi,ended:!!d.ended,seasons:abs?{1:d.list.length}:seasons,final:d.ended?(abs?{s:1,e:d.list.length}:{s:last[0],e:last[1]}):null};
  showMemo.set(id,o);return o;
 }
 const showCode=(ix,i)=>ix.abs?{s:1,e:i+1,noSeason:true}:{s:ix.list[i][0],e:ix.list[i][1]};
@@ -199,7 +204,7 @@ function matchTitles(title,shows){
  let best=null,tie=false;
  for(const ix of shows){
   let score=0;const hits=[];
-  for(const q of cand){const e=ix.exact.get(exactTitle(q)),l=e||ix.loose.get(looseTitle(q));if(l){score+=e?2:1;hits.push(l)}}
+  for(const q of cand){const e=ix.exact.get(exactTitle(q)),l=e||findTitle(ix,q);if(l){score+=e?2:1;hits.push(l)}}
   // A single matching title must also fit the title's episode number ('Episode 3 "Home"' is not Vinland Saga's "Home", 2×24).
   if(hits.length===1&&nums.length&&!hits[0].some(i=>nums.includes(i+1)||nums.includes(ix.list[i][1])))continue;
   if(!score)continue;
@@ -410,7 +415,7 @@ function unmatchedPosts(ck){
 // How many of a title's quoted episode titles a show has; 0 unless one of them fits the title's episode number.
 function showEvidence(title,ix){
  const t=String(title||''),cut=t.search(/["“”„«»]/),nums=titleNumbers(cut>=0?t.slice(0,cut):t);let n=0,fits=!nums.length;
- for(const q of quotesOf(t)){const l=ix.exact.get(exactTitle(q))||ix.loose.get(looseTitle(q));if(l){n++;if(l.some(i=>nums.includes(i+1)||nums.includes(ix.list[i][1])))fits=true}}
+ for(const q of quotesOf(t)){const l=ix.exact.get(exactTitle(q))||findTitle(ix,q);if(l){n++;if(l.some(i=>nums.includes(i+1)||nums.includes(ix.list[i][1])))fits=true}}
  return fits?n:0;
 }
 // Show names in Wikipedia page titles.
