@@ -6,7 +6,7 @@
 // @license      MIT
 // @homepageURL  https://feeltheskill10-blip.github.io/Seen/
 // @icon         https://feeltheskill10-blip.github.io/Seen/icon-512.png
-// @version      2.21.0
+// @version      2.21.1
 // @downloadURL  https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @updateURL    https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js
 // @match        https://pawchive.pw/*
@@ -538,7 +538,8 @@ if(DASHBOARDS.includes(location.origin)){
       if(Array.isArray(v.p)&&idOk(v.p[0]))o.p=[v.p[0],txt(v.p[1],60)];if(Array.isArray(v.x)&&idOk(v.x[0]))o.x=[v.x[0],txt(v.x[1],60)];if(typeof v.w==='string')o.w=txt(v.w,60);
       out[id]=o;
     }
-    GM_setValue(NAV_KEY,{at:Date.now(),nav:out});try{navCache.k=''}catch{}
+    // Key written out: on the dashboard the script stops before NAV_KEY and navCache (post pages) are defined.
+    GM_setValue('paw-nav-v1',{at:Date.now(),nav:out});try{navCache.k=''}catch{}
   }
   function queueImdb(names,pins){
     if(!Array.isArray(names))return;
@@ -619,7 +620,7 @@ if(DASHBOARDS.includes(location.origin)){
       await new Promise(resolve=>setTimeout(resolve,400));
     }}finally{posterRunning=false}
   }
-  document.documentElement.setAttribute('data-paw-seen-bridge','2.21.0');
+  document.documentElement.setAttribute('data-paw-seen-bridge','2.21.1');
   document.addEventListener('paw-seen-request-v2',e=>{
     let m;try{if(typeof e.detail!=='string')return;m=JSON.parse(e.detail)}catch{return}
     if(m?.channel!==CHANNEL||m.direction!=='dashboard')return;
@@ -632,7 +633,7 @@ if(DASHBOARDS.includes(location.origin)){
       if(m.type==='GET_IMDB'&&linked)queueImdb(m.names,m.pins);
       if(m.type==='SET_NAV'&&linked)saveNav(m.nav);
       if(m.type==='BACKUP_DONE'&&linked)GM_setValue(BACKUP_KEY,Date.now());
-      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.21.0'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
+      if(m.type==='HELLO'){linked=true;send('READY',{version:'2.21.1'});publish(true);publishFrameSettings(true);publishFeeds(true);fillImages();fillCreators();fillFeeds()}
       if(m.type==='GET_FRAME_SETTINGS'){linked=true;publishFrameSettings(true,m.requestId)}
       if(m.type==='SET_FRAME_SETTINGS'&&linked){GM_setValue(FRAME_KEY,SeenFrames.normalize(m.settings));publishFrameSettings(true,m.requestId)}
       if(m.type==='ENRICH_IMAGES'&&linked){fillImages(true);fillCreators(true)}
