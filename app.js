@@ -991,7 +991,9 @@ $('#updateScript').onclick=async()=>{
  // The script is published as a GitHub gist (same address as its @updateURL); Violentmonkey shows its install page
  // for any opened *.user.js address. Claude's own files can't be opened in a tab (COOP), the gist can.
  $('#moreMenu').open=false;
- window.open('https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js','_blank','noopener');
+ // GitHub and the browser keep the gist address up to 5 minutes; the version in the address always fetches the new file.
+ const bundled=(script.match(/@version\s+([\d.]+)/)||[])[1]||String(Date.now());
+ window.open('https://gist.githubusercontent.com/feeltheskill10-blip/2b3bbeae125026fe5d7ead5dc2440737/raw/Pawchive_Gesehen.user.js?v='+bundled,'_blank','noopener');
  toast('Violentmonkey zeigt im neuen Tab „Aktualisieren“. Danach Pawchive und dieses Dashboard neu laden.');
 };
 route();
