@@ -369,8 +369,8 @@ function pickShow(id,name,year){
  parseMemo.clear();storeShows();loadShow(pick.id);$('#showPick').close();render();
  toast(`${name}${pick.year?' ('+pick.year+')':''} ${m.creator?'hinzugefügt':'gewählt'}`);
 }
-$('#showPickForm').addEventListener('submit',e=>{e.preventDefault();const q=$('#showPickQuery').value.trim();if(q)searchShows(q)});
-$('#showPickList').addEventListener('click',e=>{const b=e.target.closest('[data-pick-id]');if(b)pickShow(b.dataset.pickId,b.dataset.pickName,b.dataset.pickYear)});
+$('#showPickForm')?.addEventListener('submit',e=>{e.preventDefault();const q=$('#showPickQuery').value.trim();if(q)searchShows(q)});
+$('#showPickList')?.addEventListener('click',e=>{const b=e.target.closest('[data-pick-id]');if(b)pickShow(b.dataset.pickId,b.dataset.pickName,b.dataset.pickYear)});
 document.addEventListener('click',e=>{
  const add=e.target.closest('[data-show-add]');if(add)openShowPick({creator:add.dataset.showAdd},'');
  const fix=e.target.closest('[data-show-fix]');if(fix)openShowPick({name:fix.dataset.showFix,ck:fix.dataset.creator,from:fix.dataset.from||''},fix.dataset.showFix);
@@ -857,6 +857,9 @@ function render(){
  const [svc,cid]=(activeCreator||'').split('/'),origin=$('#creatorOrigin');
  origin.hidden=svc!=='patreon'||!cid;
  if(!origin.hidden){origin.href=/^\d+$/.test(cid)?'https://www.patreon.com/user?u='+cid:'https://www.patreon.com/'+encodeURIComponent(cid);origin.title='Auf Patreon öffnen';origin.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.957 7.21c-.004-3.064-2.391-5.576-5.191-6.482-3.478-1.125-8.064-.962-11.384.604C2.357 3.231 1.093 7.391 1.046 11.54c-.039 3.411.302 12.396 5.369 12.46 3.765.047 4.326-4.804 6.068-7.141 1.24-1.662 2.836-2.132 4.801-2.618 3.376-.836 5.678-3.501 5.673-7.031Z"/></svg>Patreon<span aria-hidden="true">↗</span>`}
+ // Creator page: the creator's profile on Pawchive, for every service.
+ const paw=$('#creatorPawchive');paw.hidden=!svc||!cid;
+ if(!paw.hidden){paw.href=`https://pawchive.pw/${encodeURIComponent(svc)}/user/${encodeURIComponent(cid)}`;paw.title='Profil auf Pawchive öffnen';paw.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 13.2c-2.9 0-6.3 3.1-6.3 5.6 0 1.6 1.3 2.4 3 2.4 1.4 0 2.3-.6 3.3-.6s1.9.6 3.3.6c1.7 0 3-.8 3-2.4 0-2.5-3.4-5.6-6.3-5.6ZM6.1 12.6c1.3-.4 1.9-2.1 1.3-3.8-.6-1.7-2.1-2.7-3.4-2.3-1.3.4-1.9 2.1-1.3 3.8.6 1.7 2.1 2.7 3.4 2.3Zm11.8 0c1.3.4 2.8-.6 3.4-2.3.6-1.7 0-3.4-1.3-3.8-1.3-.4-2.8.6-3.4 2.3-.6 1.7 0 3.4 1.3 3.8ZM9.3 8.6c1.5 0 2.6-1.6 2.6-3.5S10.8 1.6 9.3 1.6 6.7 3.2 6.7 5.1s1.1 3.5 2.6 3.5Zm5.4 0c1.5 0 2.6-1.6 2.6-3.5s-1.1-3.5-2.6-3.5-2.6 1.6-2.6 3.5 1.1 3.5 2.6 3.5Z"/></svg>Pawchive<span aria-hidden="true">↗</span>`}
  const seriesView=view==='series'||!!activeSeries;
  $('.tools').hidden=seriesView||view==='notifs';$('.browse-head').classList.toggle('is-notifs',view==='notifs');
  if(view==='notifs'){renderNotifPage();sync();return}
